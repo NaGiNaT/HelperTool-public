@@ -19,8 +19,15 @@ export default {
         await sendTelegramLog(env, job.text);
         return Response.json({ ok: true });
       }
+      if (job.action === "vk_upload_server") {
+        const server = await vkCall(env, "photos.getMessagesUploadServer", { peer_id: job.peerId });
+        if (!server.response || !server.response.upload_url) {
+          throw new Error("vk upload server failed");
+        }
+        return Response.json({ ok: true, upload_url: server.response.upload_url });
+      }
       if (job.action === "vk_message") {
-        await sendVk(env, job.peerId, job.text, job.photo, job.filename);
+        await sendVk(env, job.peerId, job.text, job.uploaded);
         return Response.json({ ok: true });
       }
       return new Response("unknown action", { status: 400 });
@@ -32,32 +39,19 @@ export default {
 };
 
 async function readJob(request) {
-  const contentType = request.headers.get("Content-Type") || "";
-  if (contentType.includes("multipart/form-data")) {
-    const form = await request.formData();
-    const photo = form.get("photo");
-    let bytes = null;
-    let filename = "screenshot.png";
-    if (photo && typeof photo.arrayBuffer === "function") {
-      bytes = await photo.arrayBuffer();
-      filename = photo.name || filename;
-    }
-    return {
-      action: String(form.get("action") || ""),
-      text: String(form.get("text") || ""),
-      peerId: String(form.get("peer_id") || ""),
-      photo: bytes,
-      filename,
-    };
-  }
-
   const body = await request.json();
+  const uploaded = body.uploaded_photo
+    ? {
+        photo: String(body.uploaded_photo),
+        server: String(body.uploaded_server || ""),
+        hash: String(body.uploaded_hash || ""),
+      }
+    : null;
   return {
     action: String(body.action || ""),
     text: String(body.text || ""),
     peerId: String(body.peer_id || ""),
-    photo: null,
-    filename: "screenshot.png",
+    uploaded,
   };
 }
 
@@ -80,10 +74,8 @@ async function sendTelegramLog(env, text) {
   }
 }
 
-async function sendVk(env, peerId, message, photoBytes, filename) {
-  const attachment = photoBytes
-    ? await uploadVkPhoto(env, peerId, photoBytes, filename)
-    : "";
+async function sendVk(env, peerId, message, uploaded) {
+  const attachment = uploaded ? await saveVkPhoto(env, uploaded) : "";
   const data = await vkCall(env, "messages.send", {
     peer_id: peerId,
     random_id: String(Math.floor(Math.random() * 1_000_000_000)),
@@ -95,21 +87,11 @@ async function sendVk(env, peerId, message, photoBytes, filename) {
   }
 }
 
-async function uploadVkPhoto(env, peerId, photoBytes, filename) {
-  const server = await vkCall(env, "photos.getMessagesUploadServer", { peer_id: peerId });
-  if (!server.response || !server.response.upload_url) {
-    throw new Error("vk upload server failed");
-  }
-
-  const form = new FormData();
-  form.append("photo", new Blob([photoBytes], { type: "image/png" }), filename);
-  const uploaded = await fetch(server.response.upload_url, { method: "POST", body: form });
-  const uploadedData = await uploaded.json();
-
+async function saveVkPhoto(env, uploaded) {
   const saved = await vkCall(env, "photos.saveMessagesPhoto", {
-    photo: uploadedData.photo,
-    server: String(uploadedData.server),
-    hash: uploadedData.hash,
+    photo: uploaded.photo,
+    server: uploaded.server,
+    hash: uploaded.hash,
   });
   const photo = saved.response && saved.response[0];
   if (!photo) {

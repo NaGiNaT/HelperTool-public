@@ -7,9 +7,17 @@ from domain import worker_client
 
 
 class _Response:
-    def __init__(self, status_code, text=""):
+    def __init__(self, status_code, text="", payload=None):
         self.status_code = status_code
         self.text = text
+        self._payload = payload if payload is not None else {}
+
+    def json(self):
+        return self._payload
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(self.text)
 
 
 class WorkerClientTests(unittest.TestCase):
@@ -42,19 +50,29 @@ class WorkerClientTests(unittest.TestCase):
         self.assertEqual(kwargs["json"]["text"], "мут")
         self.assertNotIn("files", kwargs)
 
-    def test_vk_photo_is_sent_as_file(self):
-        response = _Response(200, '{"ok": true}')
+    def test_vk_photo_goes_to_vk_not_through_the_worker_file(self):
+        worker_upload = _Response(200, payload={"ok": True, "upload_url": "https://pu.vk.com/upload"})
+        vk_upload = _Response(200, payload={"server": 1, "photo": "pic", "hash": "abc"})
+        worker_send = _Response(200, payload={"ok": True})
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as handle:
             handle.write(b"png")
             path = handle.name
         try:
-            with patch("domain.worker_client.requests.post", return_value=response) as post:
+            with patch(
+                "domain.worker_client.requests.post",
+                side_effect=[worker_upload, worker_send],
+            ) as post, patch("domain.worker_client.requests.Session") as session_cls:
+                session_cls.return_value.post.return_value = vk_upload
                 worker_client.send_vk_message("7", "скрин", path)
-            _, kwargs = post.call_args
-            self.assertEqual(kwargs["data"]["action"], "vk_message")
-            self.assertEqual(kwargs["data"]["peer_id"], "7")
-            self.assertIn("photo", kwargs["files"])
-            self.assertNotIn("json", kwargs)
+            self.assertEqual(post.call_args_list[0].kwargs["json"]["action"], "vk_upload_server")
+            vk_call = session_cls.return_value.post.call_args
+            self.assertEqual(vk_call.args[0], "https://pu.vk.com/upload")
+            self.assertIn("file0", vk_call.kwargs["files"])
+            sent = post.call_args_list[1].kwargs["json"]
+            self.assertEqual(sent["action"], "vk_message")
+            self.assertEqual(sent["uploaded_photo"], "pic")
+            self.assertNotIn("files", post.call_args_list[0].kwargs)
+            self.assertNotIn("files", post.call_args_list[1].kwargs)
         finally:
             os.remove(path)
 
