@@ -10,9 +10,12 @@ data/
 dist/
 build/
 *.spec
+*.exe
+HelperTool.exe
 .venv/
 venv/
 .pytest_cache/
 .mypy_cache/
 cloudflare/.wrangler/
 *.log
+install_id.txt

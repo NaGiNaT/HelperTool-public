@@ -4,16 +4,21 @@ import subprocess
 import datetime
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QTextEdit, QMenu, QAction, QSizePolicy
+    QTextEdit, QSizePolicy, QStackedWidget, QApplication
 )
-from PyQt5.QtCore import Qt, QTimer, pyqtSignal
+from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen
+from PyQt5.QtCore import Qt, QTimer, pyqtSignal, QRectF, QEvent
 
+from ui.base_window import BaseWindow
 from ui.title_bar import TitleBar
+from ui.settings_panel import SettingsPanel, settings_ready
+from ui.queue_panel import QueuePanel
+from ui.panel_widgets import OnlineBadge, StatCard, ThemedToolTip
 from ui.theme_manager import (
-    THEMES, accent_button_style, bind_label_style, log_output_style,
-    main_window_stylesheet, session_label_style, stat_label_style, toolbar_button_style,
+    THEMES, accent_button_style, log_output_style,
+    main_window_stylesheet, toolbar_button_style,
 )
-from core.helpers import gui_print, make_sound
+from core.helpers import gui_print, play_sound
 from core.settings import load_settings, update_settings
 from core.globals import (
     gui_messages_buffer, platform, vk_user_id,
@@ -26,30 +31,35 @@ from domain.parser import parse_moderation_line
 from services.operation_queue import OperationQueue
 
 from threads.log_monitor import LogMonitorThread
-from threads.message_sender import MessageSenderThread
 from threads.action_threads import ScreenshotThread
 from threads.update_downloader import UpdateDownloaderThread
 from updater import check_for_update
 
 
-class MainWindow(QWidget):
-    """Main panel content; lives inside the app shell stacked pages."""
+class MainWindow(BaseWindow):
+    """Главное окно: панель управления и настройки внутри одного окна."""
 
     sound_requested = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setMinimumSize(800, 560)
+        self.resize(900, 640)
 
         self.themes = THEMES
 
         self.current_theme = self._load_theme()
         self.setStyleSheet(self._get_theme_stylesheet())
+        self.setting_bind_mode = False
+        self._tooltip = ThemedToolTip()
+        QApplication.instance().installEventFilter(self)
 
         self.ops = OperationQueue(self, processing_delay=1.5)
         self.ops.log_signal.connect(self.log_message)
         self.ops.sound_signal.connect(self._play_sound)
         self.ops.stats_signal.connect(lambda _t: self.update_stats())
-        self.ops.warning_signal.connect(gui_print)
+        self.ops.warning_signal.connect(self.log_message)
+        self.ops.queue_changed.connect(self._refresh_status_bar)
 
         self.session_start_time = datetime.datetime.now()
         self.session_timer = QTimer()
@@ -62,6 +72,7 @@ class MainWindow(QWidget):
         self.setting_bind_mode = False
         self.keyboard_listener = None
         self._screenshot_busy = False
+        self._screenshot_pending = False
         self._hotkey_held = False
         self._hotkey_shot_armed = True
 
@@ -71,9 +82,10 @@ class MainWindow(QWidget):
         self.sound_requested.connect(self._play_sound)
 
         self._load_bind()
-        self._apply_theme(self.current_theme)
+        self._apply_theme(self.current_theme, announce=False)
         self._load_platform()
         self._check_update_and_show_button()
+        self._queue_restored = False
 
         self.logs_path = put_do_logov
         self.log_monitor = LogMonitorThread(self.logs_path)
@@ -95,40 +107,60 @@ class MainWindow(QWidget):
     def _get_theme_stylesheet(self):
         return main_window_stylesheet(self.current_theme)
 
-    def _show_theme_menu(self):
-        m = QMenu(self)
-        m.setStyleSheet(self._get_theme_stylesheet())
-        for tn in self.themes:
-            a = QAction(tn, self)
-            a.triggered.connect(lambda checked, n=tn: self._apply_theme(n))
-            m.addAction(a)
-        m.exec_(self.theme_btn.mapToGlobal(self.theme_btn.rect().bottomLeft()))
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.ToolTip and isinstance(obj, QWidget):
+            text = obj.toolTip()
+            if text:
+                self._tooltip.show_for(text, event.globalPos(), self.themes[self.current_theme])
+            else:
+                self._tooltip.hide()
+            return True
+        if event.type() in (QEvent.Leave, QEvent.MouseButtonPress, QEvent.Wheel, QEvent.Hide):
+            if hasattr(self, "_tooltip"):
+                self._tooltip.hide()
+        if getattr(self, "setting_bind_mode", False) and event.type() == QEvent.KeyPress:
+            self.keyPressEvent(event)
+            return True
+        return super().eventFilter(obj, event)
 
-    def _apply_theme(self, tn):
+    def _apply_theme(self, tn, announce=True):
         if tn not in self.themes:
             return
         self.current_theme = tn
         self.setStyleSheet(self._get_theme_stylesheet())
+        if hasattr(self, "_tooltip"):
+            self._tooltip.hide()
         self._update_theme_specific_styles()
         self._update_log_mode_btn_style()
         self._recolor_existing_messages()
         self._save_theme(tn)
-        gui_print(f"[SYSTEM] Тема изменена на: {tn}")
+        if announce:
+            gui_print(f"[SYSTEM] Тема изменена на: {tn}")
+        if hasattr(self, "settings_btn"):
+            self._refresh_settings_button()
 
     def _update_theme_specific_styles(self):
         if hasattr(self, 'title_bar'):
             self.title_bar.apply_theme(self.current_theme)
         toolbar = toolbar_button_style(self.current_theme)
-        self.log_mode_btn.setStyleSheet(toolbar)
-        self.theme_btn.setStyleSheet(toolbar)
+        self.log_mode_btn.setStyleSheet(
+            f"color: {self.themes[self.current_theme]['text_secondary']}; background: transparent; font-size: 12px;"
+        )
+        self.settings_btn.setStyleSheet(toolbar)
+        self.queue_btn.setStyleSheet(toolbar)
+        self.clear_btn.setStyleSheet(toolbar)
         self.update_btn.setStyleSheet(accent_button_style(self.current_theme))
-        self.bind_label.setStyleSheet(bind_label_style(self.current_theme))
-        stats = stat_label_style(self.current_theme)
-        self.mutes_label.setStyleSheet(stats)
-        self.warns_label.setStyleSheet(stats)
-        self.kicks_label.setStyleSheet(stats)
-        self.session_timer_label.setStyleSheet(session_label_style(self.current_theme))
+        theme = self.themes[self.current_theme]
+        self.mute_card.flash_color = theme["mute"]
+        self.warn_card.flash_color = theme["warn"]
+        self.kick_card.flash_color = theme["kick"]
+        for card in (self.mute_card, self.warn_card, self.kick_card):
+            card.apply_theme(theme)
+        for label in (self.monitor_label, self.platform_label, self.bind_label, self.session_timer_label):
+            label.setStyleSheet(f"color: {theme['text_secondary']}; background: transparent; font-size: 12px;")
         self.log_output.setStyleSheet(log_output_style(self.current_theme))
+        self.settings_panel.apply_theme()
+        self.online_badge.apply_theme(theme)
         self.update()
 
     def _load_platform(self):
@@ -221,20 +253,8 @@ del "%~f0"
         content_layout = QVBoxLayout(content_widget)
         content_layout.setContentsMargins(10, 10, 10, 10)
 
-        self.title_bar = TitleBar(f"HelperTool v{VERSION} - Панель управления", self)
+        self.title_bar = TitleBar(f"HelperTool  {VERSION}", self)
         self.title_label = self.title_bar.title_label
-
-        self.log_mode_btn = QPushButton()
-        self.log_mode_btn.setFixedSize(85, 24)
-        self.log_mode_btn.setToolTip("Переключить режим отображения логов")
-        self.log_mode_btn.clicked.connect(self._toggle_log_display_mode)
-        self.title_bar.add_widget(self.log_mode_btn)
-
-        self.theme_btn = QPushButton("Тема")
-        self.theme_btn.setFixedSize(70, 24)
-        self.theme_btn.setToolTip("Сменить тему")
-        self.theme_btn.clicked.connect(self._show_theme_menu)
-        self.title_bar.add_widget(self.theme_btn)
 
         self.update_btn = QPushButton("Обновление")
         self.update_btn.setFixedSize(100, 24)
@@ -242,44 +262,72 @@ del "%~f0"
         self.update_btn.setVisible(False)
         self.update_btn.clicked.connect(self._start_update_download)
         self.title_bar.add_widget(self.update_btn)
+        self.online_badge = OnlineBadge()
+        self.title_bar.add_widget(self.online_badge)
 
         self.minimize_btn = self.title_bar.minimize_btn
         self.maximize_btn = self.title_bar.maximize_btn
         self.close_btn = self.title_bar.close_btn
         main_layout.addWidget(self.title_bar)
 
-        top_panel_layout = QHBoxLayout()
         stats_layout = QHBoxLayout()
-        self.mutes_label = QLabel("Муты: 0")
-        self.warns_label = QLabel("Варны: 0")
-        self.kicks_label = QLabel("Кики: 0")
-        for l in [self.mutes_label, self.warns_label, self.kicks_label]:
-            stats_layout.addWidget(l)
-        top_panel_layout.addLayout(stats_layout)
-        top_panel_layout.addStretch()
-        self.session_timer_label = QLabel("Сессия: 00:00")
-        self.session_timer_label.setAlignment(Qt.AlignCenter)
-        top_panel_layout.addWidget(self.session_timer_label)
-        content_layout.addLayout(top_panel_layout)
+        stats_layout.setSpacing(10)
+        theme = self.themes[self.current_theme]
+        self.mute_card = StatCard("Муты", theme["mute"])
+        self.warn_card = StatCard("Предупреждения", theme["warn"])
+        self.kick_card = StatCard("Кики", theme["kick"])
+        self.mutes_label = self.mute_card.value_label
+        self.warns_label = self.warn_card.value_label
+        self.kicks_label = self.kick_card.value_label
+        for card in (self.mute_card, self.warn_card, self.kick_card):
+            stats_layout.addWidget(card, 1)
+        content_layout.addLayout(stats_layout)
+
+        journal_bar = QHBoxLayout()
+        self.log_mode_btn = QLabel()
+        self.log_mode_btn.setToolTip("Текущий режим журнала. Меняется в настройках.")
+        self.clear_btn = QPushButton("Очистить")
+        self.clear_btn.setToolTip("Очистить журнал")
+        self.clear_btn.clicked.connect(self._clear_logs)
+        journal_bar.addWidget(self.log_mode_btn)
+        journal_bar.addStretch()
+        journal_bar.addWidget(self.clear_btn)
+        content_layout.addLayout(journal_bar)
 
         self.log_output = QTextEdit()
         self.log_output.setReadOnly(True)
         self.log_output.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         content_layout.addWidget(self.log_output, 1)
 
-        buttons_layout = QHBoxLayout()
-        self.bind_btn = QPushButton("Изменить бинд скриншота")
+        bottom = QHBoxLayout()
+        self.monitor_label = QLabel("Мониторинг")
+        self.platform_label = QLabel("Платформа")
+        self.bind_label = QLabel("Бинд: не задан")
+        self.session_timer_label = QLabel("Сессия: 00:00")
+        for label in (self.monitor_label, self.platform_label, self.bind_label, self.session_timer_label):
+            bottom.addWidget(label)
+        bottom.addStretch()
+        self.queue_btn = QPushButton("Очередь")
+        self.queue_btn.setToolTip("Открыть очередь отправки")
+        self.queue_btn.clicked.connect(self.show_queue)
+        self.settings_btn = QPushButton("Настройки")
+        self.settings_btn.setToolTip("Открыть настройки")
+        self.settings_btn.clicked.connect(self.show_settings)
+        bottom.addWidget(self.queue_btn)
+        bottom.addWidget(self.settings_btn)
+        content_layout.addLayout(bottom)
+
+        self.bind_btn = QPushButton("Изменить бинд")
         self.bind_btn.clicked.connect(self._start_binding)
-        buttons_layout.addWidget(self.bind_btn)
-        self.clear_btn = QPushButton("Очистить логи")
-        self.clear_btn.clicked.connect(self._clear_logs)
-        buttons_layout.addWidget(self.clear_btn)
-        content_layout.addLayout(buttons_layout)
+        self.bind_btn.hide()
 
-        self.bind_label = QLabel("Текущий бинд: Не задан")
-        content_layout.addWidget(self.bind_label)
-
-        main_layout.addWidget(content_widget)
+        self.settings_panel = SettingsPanel(self)
+        self.queue_panel = QueuePanel(self)
+        self.pages = QStackedWidget()
+        self.pages.addWidget(content_widget)
+        self.pages.addWidget(self.settings_panel)
+        self.pages.addWidget(self.queue_panel)
+        main_layout.addWidget(self.pages)
 
         self.allowed_keys = (
             list(range(Qt.Key_A, Qt.Key_Z + 1)) + list(range(Qt.Key_0, Qt.Key_9 + 1)) + list(range(Qt.Key_F1, Qt.Key_F24 + 1)) +
@@ -298,7 +346,104 @@ del "%~f0"
         global log_display_mode
         self.filter_new_messages = (log_display_mode == 'chat')
         self._update_log_mode_btn_style()
-        self.log_message(f"[SYSTEM] Режим отображения новых логов: {'Только чат' if self.filter_new_messages else 'Все логи'}")
+
+    def start_session(self):
+        import core.globals as g
+        g.main_window = self
+        self.setup_initial_display()
+        self._flush_message_buffer()
+        if not self._queue_restored:
+            self.ops.restore()
+            self._queue_restored = True
+        self._sync_monitor()
+        self.update_stats()
+        self._refresh_settings_button()
+        if not settings_ready():
+            self.log_message("[WARNING] HelperTool не настроен. Откройте настройки.")
+        self._start_presence()
+
+    def _start_presence(self):
+        self.presence_timer = QTimer(self)
+        self.presence_timer.timeout.connect(self._refresh_presence)
+        self.presence_timer.start(60_000)
+        self._refresh_presence()
+
+    def _refresh_presence(self):
+        from domain.presence import configured, ping_and_stats
+
+        if not configured():
+            self.online_badge.setToolTip("Счётчик онлайна ещё не подключён")
+            return
+        try:
+            stats = ping_and_stats()
+        except Exception:
+            return
+        if not stats:
+            return
+        online, total = stats
+        self.online_badge.set_counts(online, total)
+
+    def show_settings(self):
+        self.settings_panel.reload()
+        self.pages.setCurrentWidget(self.settings_panel)
+
+    def show_main_page(self):
+        self.pages.setCurrentIndex(0)
+
+    def apply_saved_settings(self):
+        from core.globals import reload_globals_from_config
+        import core.globals as g
+
+        reload_globals_from_config()
+        self._load_platform()
+        self._load_bind()
+        self._apply_theme(load_settings().theme, announce=False)
+        self.filter_new_messages = (g.log_display_mode == 'chat')
+        self._update_log_mode_btn_style()
+        self.settings_panel.apply_theme()
+        self._sync_monitor()
+        self._refresh_settings_button()
+        self.log_message("[SYSTEM] Настройки сохранены.")
+
+    def _sync_monitor(self):
+        import core.globals as g
+
+        path = g.put_do_logov or ""
+        if self.log_monitor is not None and self.log_monitor.logs_path == path and self.log_monitor.isRunning():
+            return
+        if self.log_monitor is not None:
+            self.log_monitor.stop()
+        self.logs_path = path
+        self.log_monitor = LogMonitorThread(path)
+        self.log_monitor.update_signal.connect(self.log_message)
+        self.log_monitor.log_line_signal.connect(self.process_log_line)
+        if path and os.path.exists(path) and settings_ready():
+            self.log_monitor.start()
+
+    def _refresh_settings_button(self):
+        if settings_ready():
+            self.settings_btn.setStyleSheet(toolbar_button_style(self.current_theme))
+        else:
+            self.settings_btn.setStyleSheet(accent_button_style(self.current_theme))
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        theme = self.themes[self.current_theme]
+        frame = QRectF(self.rect().adjusted(1, 1, -1, -1))
+        clip = QPainterPath()
+        clip.addRoundedRect(frame, 8, 8)
+        painter.setClipPath(clip)
+        painter.fillRect(frame, QColor(theme["background"]))
+        painter.fillRect(QRectF(frame.x(), frame.y(), frame.width(), 35), QColor(theme["secondary"]))
+        painter.setClipping(False)
+        painter.setPen(QPen(QColor(theme["secondary_hover"]), 2))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawRoundedRect(frame, 8, 8)
+
+    def closeEvent(self, event):
+        self.shutdown()
+        super().closeEvent(event)
 
     def _flush_message_buffer(self):
         global gui_messages_buffer
@@ -307,9 +452,22 @@ del "%~f0"
         gui_messages_buffer.clear()
 
     def update_stats(self):
-        self.mutes_label.setText(f"Муты: {all_mutes}")
-        self.warns_label.setText(f"Варны: {all_warns}")
-        self.kicks_label.setText(f"Кики: {all_kicks}")
+        self.mute_card.set_value(all_mutes)
+        self.warn_card.set_value(all_warns)
+        self.kick_card.set_value(all_kicks)
+        self._refresh_status_bar()
+
+    def _refresh_status_bar(self):
+        import core.globals as g
+        running = self.log_monitor.isRunning() if getattr(self, "log_monitor", None) is not None else False
+        self.monitor_label.setText("Мониторинг включён" if running else "Мониторинг выключен")
+        self.platform_label.setText("ВКонтакте" if g.platform == "vk" else "Telegram")
+        active = len([job for job in self.ops.jobs_snapshot() if job.status in ("queued", "captured", "sending", "retry")])
+        self.queue_btn.setText(f"Очередь: {active}")
+
+    def show_queue(self):
+        self.queue_panel.refresh()
+        self.pages.setCurrentWidget(self.queue_panel)
 
     def _update_session_timer(self):
         elapsed = datetime.datetime.now() - self.session_start_time
@@ -326,17 +484,12 @@ del "%~f0"
     def _clear_logs(self):
         self.log_output.clear()
 
-    def _toggle_log_display_mode(self):
-        global log_display_mode
-        log_display_mode = 'chat' if log_display_mode == 'all' else 'all'
-        self.filter_new_messages = (log_display_mode == 'chat')
-        self._update_log_mode_btn_style()
-        self._save_log_display_mode()
-        gui_print(f"[SYSTEM] Режим логов: {'Только чат' if self.filter_new_messages else 'Все логи'}")
-
     def _update_log_mode_btn_style(self):
+        import core.globals as g
         if hasattr(self, 'log_mode_btn'):
-            self.log_mode_btn.setText("Все логи" if log_display_mode == 'all' else "Только чат")
+            chat_only = g.log_display_mode == 'chat'
+            self.filter_new_messages = chat_only
+            self.log_mode_btn.setText("Журнал: только чат" if chat_only else "Журнал: все логи")
 
     def _save_log_display_mode(self):
         global log_display_mode
@@ -345,36 +498,37 @@ del "%~f0"
         except Exception as e:
             gui_print(f"[ERROR] Ошибка сохранения режима отображения: {e}")
 
+    def _colored_log_line(self, message, theme, chat_shadow=False):
+        if "[ERROR]" in message:
+            color = theme["error"]
+        elif "[WARNING]" in message:
+            color = theme["warning"]
+        elif "[SUCCESS]" in message:
+            color = theme["success"]
+        elif "[SYSTEM]" in message:
+            color = theme["accent"]
+        elif "[CHAT]" in message:
+            color = theme["chat"]
+        else:
+            color = theme["text"]
+        shadow = ""
+        if chat_shadow and "[CHAT]" in message and "[ERROR]" not in message and "[WARNING]" not in message and "[SUCCESS]" not in message and "[SYSTEM]" not in message:
+            shadow = " text-shadow: 0 0 2px rgba(255,255,255,0.3);"
+        weight = "bold" if any(tag in message for tag in ("[ERROR]", "[WARNING]", "[SUCCESS]", "[SYSTEM]", "[CHAT]")) else "normal"
+        return f'<span style="color: {color}; font-weight: {weight};{shadow}">{message}</span>'
+
     def log_message(self, message):
         if not isinstance(message, str):
             message = str(message)
         if self.filter_new_messages:
-            if not any(t in message for t in ['[SYSTEM]', '[ERROR]', '[WARNING]', '[CHAT]']):
+            if not any(t in message for t in ['[SYSTEM]', '[SUCCESS]', '[ERROR]', '[WARNING]', '[CHAT]']):
                 if '[CHAT]' not in message:
                     return
         t = self.themes[self.current_theme]
         if self.current_theme == "Light White":
-            if "[ERROR]" in message:
-                cm = f'<span style="color: {t["error"]}; font-weight: bold;">{message}</span>'
-            elif "[WARNING]" in message:
-                cm = f'<span style="color: {t["warning"]}; font-weight: bold;">{message}</span>'
-            elif "[SYSTEM]" in message:
-                cm = f'<span style="color: {t["accent"]}; font-weight: bold;">{message}</span>'
-            elif "[CHAT]" in message:
-                cm = f'<span style="color: {t["chat"]}; font-weight: bold;">{message}</span>'
-            else:
-                cm = f'<span style="color: {t["text"]};">{message}</span>'
+            cm = self._colored_log_line(message, t, chat_shadow=False)
         else:
-            if "[ERROR]" in message:
-                cm = f'<span style="color: {t["error"]}; font-weight: bold;">{message}</span>'
-            elif "[WARNING]" in message:
-                cm = f'<span style="color: {t["warning"]}; font-weight: bold;">{message}</span>'
-            elif "[SYSTEM]" in message:
-                cm = f'<span style="color: {t["accent"]}; font-weight: bold;">{message}</span>'
-            elif "[CHAT]" in message:
-                cm = f'<span style="color: {t["chat"]}; font-weight: bold; text-shadow: 0 0 2px rgba(255,255,255,0.3);">{message}</span>'
-            else:
-                cm = f'<span style="color: {t["text"]};">{message}</span>'
+            cm = self._colored_log_line(message, t, chat_shadow=True)
         sb = self.log_output.verticalScrollBar()
         was_bottom = sb.value() == sb.maximum()
         self.log_output.append(cm)
@@ -393,28 +547,7 @@ del "%~f0"
         for line in pt.split('\n'):
             if not line.strip():
                 continue
-            if self.current_theme == "Light White":
-                if "[ERROR]" in line:
-                    cm = f'<span style="color: {t["error"]}; font-weight: bold;">{line}</span>'
-                elif "[WARNING]" in line:
-                    cm = f'<span style="color: {t["warning"]}; font-weight: bold;">{line}</span>'
-                elif "[SYSTEM]" in line:
-                    cm = f'<span style="color: {t["accent"]}; font-weight: bold;">{line}</span>'
-                elif "[CHAT]" in line:
-                    cm = f'<span style="color: {t["chat"]}; font-weight: bold;">{line}</span>'
-                else:
-                    cm = f'<span style="color: {t["text"]};">{line}</span>'
-            else:
-                if "[ERROR]" in line:
-                    cm = f'<span style="color: {t["error"]}; font-weight: bold;">{line}</span>'
-                elif "[WARNING]" in line:
-                    cm = f'<span style="color: {t["warning"]}; font-weight: bold;">{line}</span>'
-                elif "[SYSTEM]" in line:
-                    cm = f'<span style="color: {t["accent"]}; font-weight: bold;">{line}</span>'
-                elif "[CHAT]" in line:
-                    cm = f'<span style="color: {t["chat"]}; font-weight: bold; text-shadow: 0 0 2px rgba(255,255,255,0.3);">{line}</span>'
-                else:
-                    cm = f'<span style="color: {t["text"]};">{line}</span>'
+            cm = self._colored_log_line(line, t, chat_shadow=self.current_theme != "Light White")
             self.log_output.append(cm)
         if at_bottom:
             sb.setValue(sb.maximum())
@@ -444,10 +577,11 @@ del "%~f0"
             hasattr(self, 'screenshot_thread') and self.screenshot_thread is not None
             and self.screenshot_thread.isRunning()
         ):
-            gui_print("[SYSTEM] Предыдущий скриншот ещё обрабатывается...")
+            self._screenshot_pending = True
             return
 
         self._screenshot_busy = True
+        self.log_message("[SYSTEM] Создание скриншота...")
         self.screenshot_thread = ScreenshotThread()
         self.screenshot_thread.finished_signal.connect(
             self._on_screenshot_created, Qt.UniqueConnection
@@ -456,30 +590,31 @@ del "%~f0"
 
     def _on_screenshot_created(self, success, message, filename):
         global platform
-        self.log_message(message)
+        if message:
+            self.log_message(message)
         if success and filename:
             self._load_platform()
-            self.message_sender = MessageSenderThread('screenshot', platform, filename)
-            self.message_sender.finished_signal.connect(
-                self._on_screenshot_sent, Qt.UniqueConnection
-            )
-            self.message_sender.start()
-            if using_sounds_in_program:
-                self.sound_requested.emit()
-        else:
-            self._screenshot_busy = False
+            self.ops.enqueue_screenshot(filename, platform)
+            play_sound("capture")
+        elif not success:
+            play_sound("error")
+        self._release_screenshot()
 
-    def _on_screenshot_sent(self, success, message):
+    def _release_screenshot(self):
         self._screenshot_busy = False
-        self.log_message(message)
+        if self._screenshot_pending:
+            self._screenshot_pending = False
+            QTimer.singleShot(0, self.take_screenshot)
 
     def _start_binding(self):
         if not self.setting_bind_mode:
             self.setting_bind_mode = True
             self.bind_btn.setText("Нажмите клавишу...")
             self.bind_btn.setEnabled(False)
+            if hasattr(self, "settings_panel"):
+                self.settings_panel.show_bind_waiting()
             self.grabKeyboard()
-            gui_print("[SYSTEM] Режим привязки: нажмите любую клавишу")
+            self.setFocus(Qt.OtherFocusReason)
 
     def keyPressEvent(self, event):
         if self.setting_bind_mode:
@@ -494,11 +629,13 @@ del "%~f0"
                     update_settings(bind_keycode=int(key))
                 except Exception as e:
                     gui_print(f"[ERROR] Ошибка сохранения бинда: {e}")
-                self.bind_label.setText(f"Текущий бинд: {key_name}")
+                self.bind_label.setText(f"Бинд: {key_name}")
                 gui_print(f"[SYSTEM] Бинд установлен: {key_name}")
             self.setting_bind_mode = False
             self.bind_btn.setText("Изменить бинд скриншота")
             self.bind_btn.setEnabled(True)
+            if hasattr(self, "settings_panel"):
+                self.settings_panel.show_current_bind()
             self.releaseKeyboard()
             self._setup_global_shortcut()
             event.accept()
@@ -509,10 +646,14 @@ del "%~f0"
         try:
             saved_key = load_settings().bind_keycode
             if saved_key is None:
-                self.bind_label.setText("Текущий бинд: Не задан")
+                self.bind_label.setText("Бинд: не задан")
+                if hasattr(self, "settings_panel"):
+                    self.settings_panel.show_current_bind()
                 return
             self.current_bind_keycode = int(saved_key)
-            self.bind_label.setText(f"Текущий бинд: {self._get_key_name(self.current_bind_keycode)}")
+            self.bind_label.setText(f"Бинд: {self._get_key_name(self.current_bind_keycode)}")
+            if hasattr(self, "settings_panel"):
+                self.settings_panel.show_current_bind()
             self._setup_global_shortcut()
         except Exception as e:
             self.bind_label.setText("Текущий бинд: Ошибка загрузки")
@@ -632,19 +773,24 @@ del "%~f0"
         }
         return names.get(key_code, f"Key_{key_code}")
 
-    def _play_sound(self):
-        make_sound()
+    def _play_sound(self, kind="capture"):
+        play_sound(kind)
 
     def shutdown(self):
         try:
+            if hasattr(self, "_tooltip"):
+                self._tooltip.hide()
+            app = QApplication.instance()
+            if app is not None:
+                app.removeEventFilter(self)
             if hasattr(self, 'session_timer'):
                 self.session_timer.stop()
+            if hasattr(self, 'presence_timer'):
+                self.presence_timer.stop()
             if hasattr(self, 'log_monitor'):
                 self.log_monitor.stop()
             if hasattr(self, 'ops'):
                 self.ops.stop()
-            if hasattr(self, 'message_sender'):
-                self.message_sender.stop()
             for attr in ['screenshot_thread', 'download_thread']:
                 if hasattr(self, attr) and getattr(self, attr) is not None:
                     getattr(self, attr).quit()

@@ -15,8 +15,6 @@ class LogMonitorThread(QThread):
         self.first_run = True
 
     def run(self):
-        self.update_signal.emit(f"[SYSTEM] Мониторинг логов запущен для: {self.logs_path}")
-
         while self.running:
             try:
                 self._check_logs()

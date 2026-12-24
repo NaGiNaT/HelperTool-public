@@ -22,7 +22,8 @@ class TitleBar(QWidget):
         layout.addStretch()
 
         self._extras = QHBoxLayout()
-        self._extras.setSpacing(5)
+        self._extras.setSpacing(8)
+        self._extras.setContentsMargins(0, 0, 8, 0)
         layout.addLayout(self._extras)
 
         self.minimize_btn = self._window_button("_", "Свернуть")

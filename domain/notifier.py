@@ -1,16 +1,16 @@
 import os
 import re
-import time as tm
 from dataclasses import dataclass
 from typing import Optional
 
+import requests
 import telebot
 
 import core.globals as g
 from core.paths import screenshot_path
 from core.settings import load_settings
 from domain.events import LABELS, PunishmentType
-from domain.worker_client import send_tg_log, send_vk_message
+from domain.worker_client import DeliveryError, VkDelivery, send_tg_log, send_vk_message
 
 
 @dataclass
@@ -67,116 +67,87 @@ def build_vk_text(payload: SendPayload) -> str:
     )
 
 
+def _remove_delivered(path):
+    if path:
+        try:
+            os.remove(path)
+        except OSError:
+            # Never repeat a confirmed send because the file is locked.
+            pass
+
+
+def _punishment_photo(payload):
+    if payload.event_type == PunishmentType.KICK:
+        return None
+    if not payload.photoid:
+        raise DeliveryError('Не найден скриншот наказания')
+    return screenshot_path(payload.photoid)
+
+
+def telegram_error(exc):
+    # Telegram embeds the bot token in the URL. Never display the raw exception.
+    if isinstance(exc, requests.ConnectTimeout):
+        return DeliveryError('Telegram: не удалось подключиться', retry=True)
+    if isinstance(exc, requests.RequestException):
+        return DeliveryError('Telegram: связь прервана, доставка не подтверждена')
+    code = getattr(exc, 'error_code', None)
+    if code == 429:
+        params = exc.result_json.get('parameters', {})
+        return DeliveryError('Telegram: слишком много запросов', retry=True,
+                             retry_after=int(params.get('retry_after', 0)))
+    if code in (400, 401, 403) or isinstance(exc, ValueError):
+        return DeliveryError('Проверьте токен, TG ID и доступ бота к чату')
+    return DeliveryError('Telegram не подтвердил отправку')
+
+
 class TelegramNotifier:
-    def send_punishment(self, payload: SendPayload, should_stop=None) -> tuple:
+    def _send(self, token, chat, text, photo_path):
+        try:
+            bot = telebot.TeleBot(str(token))
+            if photo_path:
+                with open(photo_path, 'rb') as photo:
+                    bot.send_photo(int(chat), photo, text, parse_mode='html')
+            else:
+                bot.send_message(int(chat), text, parse_mode='html')
+        except (requests.RequestException, telebot.apihelper.ApiException, ValueError) as exc:
+            raise telegram_error(exc) from None
+        _remove_delivered(photo_path)
+
+    def send_punishment(self, payload: SendPayload, should_stop=None, *, bot_token=None) -> tuple:
+        if should_stop and should_stop():
+            return False, ''
+        self._send(bot_token if bot_token is not None else g.bot_id, payload.user_id,
+                   build_telegram_user_text(payload), _punishment_photo(payload))
         meta = LABELS[payload.event_type]
-        photo_path = screenshot_path(payload.photoid) if payload.photoid else None
-
-        for attempt in range(1, meta['tg_attempts'] + 1):
-            if should_stop and should_stop():
-                return False, ''
-            try:
-                bot = telebot.TeleBot(str(g.bot_id))
-                chat_id = int(payload.user_id)
-                text_main = build_telegram_user_text(payload)
-                text_log = build_telegram_log_text(payload)
-
-                if payload.event_type == PunishmentType.KICK:
-                    bot.send_message(chat_id, text_main, parse_mode='html')
-                    send_tg_log(text_log)
-                else:
-                    send_tg_log(text_log)
-                    with open(photo_path, 'rb') as photo_file:
-                        bot.send_photo(chat_id, photo_file, text_main, parse_mode='html')
-                    os.remove(photo_path)
-
-                return True, meta['sent_tg']
-            except Exception as e:
-                if attempt == meta['tg_attempts']:
-                    return False, f"[ERROR] Не удалось отправить {meta['fail_tg']}: {e}"
-                tm.sleep(meta['tg_sleep'])
-        return False, f"[ERROR] Не удалось отправить {meta['fail_tg']}"
+        try:
+            send_tg_log(build_telegram_log_text(payload))
+        except DeliveryError:
+            return True, meta['sent_tg'] + ' [WARNING] Служебная копия не подтверждена.'
+        return True, meta['sent_tg']
 
     def send_screenshot(self, filename: str, bot_token: str, chat: str, should_stop=None) -> tuple:
-        for attempt in range(1, 4):
-            if should_stop and should_stop():
-                return False, ''
-            try:
-                bot = telebot.TeleBot(str(bot_token))
-                with open(filename, 'rb') as photo_file:
-                    bot.send_photo(
-                        int(chat), photo_file,
-                        '<em>С любовью, NaGiNaT❤️</em>',
-                        parse_mode='html',
-                    )
-                try:
-                    os.remove(filename)
-                except Exception:
-                    pass
-                return True, '[SYSTEM] Скриншот отправлен в Telegram'
-            except Exception as e:
-                if attempt == 3:
-                    try:
-                        os.remove(filename)
-                    except Exception:
-                        pass
-                    return False, f'[ERROR] Не удалось отправить скриншот в Telegram: {e}'
-                tm.sleep(2)
-        return False, '[ERROR] Не удалось отправить скриншот в Telegram'
+        if should_stop and should_stop():
+            return False, ''
+        self._send(bot_token, chat, '<em>С любовью, NaGiNaT❤️</em>', filename)
+        return True, '[SUCCESS] Скриншот успешно отправлен в Telegram.'
 
 
 class VkNotifier:
-    def _peer_id(self, explicit_vk_id: str = '') -> str:
-        if explicit_vk_id:
-            return explicit_vk_id
-        try:
-            return load_settings().vk_user_id or ''
-        except Exception as e:
-            print(f'[ERROR] Не удалось прочитать vk_user_id: {e}')
-            return ''
+    def send_punishment(self, payload: SendPayload, vk_user_id: str = '', should_stop=None,
+                        *, state: Optional[VkDelivery] = None) -> tuple:
+        if should_stop and should_stop():
+            return False, ''
+        photo_path = _punishment_photo(payload)
+        send_vk_message(vk_user_id or load_settings().vk_user_id, build_vk_text(payload),
+                        photo_path, state=state)
+        _remove_delivered(photo_path)
+        return True, LABELS[payload.event_type]['sent_vk']
 
-    def send_punishment(self, payload: SendPayload, vk_user_id: str = '', should_stop=None) -> tuple:
-        meta = LABELS[payload.event_type]
-        photo_path = screenshot_path(payload.photoid) if payload.photoid else None
-
-        for attempt in range(1, meta['vk_attempts'] + 1):
-            if should_stop and should_stop():
-                return False, ''
-            try:
-                peer_id = self._peer_id(vk_user_id)
-                photo = None if payload.event_type == PunishmentType.KICK else photo_path
-                send_vk_message(peer_id, build_vk_text(payload), photo)
-
-                if photo_path and os.path.exists(photo_path):
-                    os.remove(photo_path)
-                return True, meta['sent_vk']
-            except Exception as e:
-                if attempt == meta['vk_attempts']:
-                    return False, f"[ERROR] Не удалось отправить {meta['fail_vk']}: {e}"
-                tm.sleep(meta['vk_sleep'])
-        return False, f"[ERROR] Не удалось отправить {meta['fail_vk']}"
-
-    def send_screenshot(self, filename: str, vk_user_id: str = '', should_stop=None) -> tuple:
-        for attempt in range(1, 4):
-            if should_stop and should_stop():
-                return False, ''
-            try:
-                send_vk_message(
-                    self._peer_id(vk_user_id),
-                    '📸 Скриншот по запросу\nС любовью, NaGiNaT❤️',
-                    filename,
-                )
-                try:
-                    os.remove(filename)
-                except Exception:
-                    pass
-                return True, '[SYSTEM] Скриншот отправлен во ВКонтакте'
-            except Exception as e:
-                if attempt == 3:
-                    try:
-                        os.remove(filename)
-                    except Exception:
-                        pass
-                    return False, f'[ERROR] Не удалось отправить скриншот во ВКонтакте: {e}'
-                tm.sleep(2)
-        return False, '[ERROR] Не удалось отправить скриншот во ВКонтакте'
+    def send_screenshot(self, filename: str, vk_user_id: str = '', should_stop=None,
+                        *, state: Optional[VkDelivery] = None) -> tuple:
+        if should_stop and should_stop():
+            return False, ''
+        send_vk_message(vk_user_id or load_settings().vk_user_id,
+                        '📸 Скриншот по запросу\nС любовью, NaGiNaT❤️', filename, state=state)
+        _remove_delivered(filename)
+        return True, '[SUCCESS] Скриншот успешно отправлен во ВКонтакте.'

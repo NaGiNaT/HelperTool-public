@@ -34,6 +34,12 @@ def data_path(filename: str) -> str:
     return os.path.join(DATA_DIR, filename)
 
 
+def thumbnail_path(job_id: str) -> str:
+    folder = os.path.join(SCREENSHOTS_DIR, "thumbs")
+    os.makedirs(folder, exist_ok=True)
+    return os.path.join(folder, f"{job_id}.jpg")
+
+
 def screenshot_path(photoid_or_filename: str) -> str:
     name = photoid_or_filename
     if not str(name).lower().endswith('.png'):

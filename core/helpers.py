@@ -8,7 +8,7 @@ import datetime
 import tzlocal
 from tzlocal import get_localzone
 import core.globals as g
-from core.paths import resource_path, SCREENSHOTS_DIR
+from core.paths import resource_path
 import warnings
 warnings.filterwarnings("ignore", message="pkg_resources is deprecated")
 
@@ -28,8 +28,8 @@ def cleanup():
         if g.main_window:
             if hasattr(g.main_window, 'log_monitor'):
                 g.main_window.log_monitor.stop()
-            if hasattr(g.main_window, 'message_sender'):
-                g.main_window.message_sender.stop()
+            if hasattr(g.main_window, 'ops'):
+                g.main_window.ops.stop()
     except Exception as e:
         print(f"Cleanup QThreads error: {e}")
 
@@ -62,17 +62,6 @@ def cleanup():
         print(f"Cleanup threads error: {e}")
 
     try:
-        if os.path.isdir(SCREENSHOTS_DIR):
-            for file in os.listdir(SCREENSHOTS_DIR):
-                if file.startswith('screenshot_') and file.endswith('.png'):
-                    try:
-                        os.remove(os.path.join(SCREENSHOTS_DIR, file))
-                    except Exception:
-                        pass
-    except Exception as e:
-        print(f"Cleanup files error: {e}")
-
-    try:
         from PyQt5.QtWidgets import QApplication
         app = QApplication.instance()
         if app is not None:
@@ -103,22 +92,38 @@ signal.signal(signal.SIGTERM, safe_cleanup)
 
 
 def make_sound():
-    os.environ.setdefault('PYGAME_HIDE_SUPPORT_PROMPT', '1')
-    import pygame
+    play_sound('capture')
 
-    sound_path = resource_path(os.path.join('path', 'click.mp3'))
-    if not os.path.exists(sound_path):
-        print(f"[WARNING] Звуковой файл не найден: {sound_path}")
+
+def play_sound(kind: str):
+    import core.globals as g
+
+    enabled = {
+        'capture': g.sound_capture,
+        'success': g.sound_success,
+        'error': g.sound_error,
+    }.get(kind, False)
+    if not enabled:
         return
 
     try:
-        pygame.mixer.init()
-        pygame.mixer.music.load(sound_path)
-        pygame.mixer.music.set_volume(0.5)
-        pygame.mixer.music.play()
+        if kind == 'capture':
+            os.environ.setdefault('PYGAME_HIDE_SUPPORT_PROMPT', '1')
+            import pygame
 
-        while pygame.mixer.music.get_busy():
-            pygame.time.Clock().tick(10)
+            sound_path = resource_path(os.path.join('path', 'click.mp3'))
+            if not os.path.exists(sound_path):
+                return
+            if not pygame.mixer.get_init():
+                pygame.mixer.init()
+            sound = pygame.mixer.Sound(sound_path)
+            sound.set_volume(0.5)
+            sound.play()
+            return
+
+        import winsound
+        alias = 'SystemAsterisk' if kind == 'success' else 'SystemHand'
+        winsound.PlaySound(alias, winsound.SND_ALIAS | winsound.SND_ASYNC)
     except Exception as e:
         print(f"[ERROR] Ошибка воспроизведения звука: {e}")
 

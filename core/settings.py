@@ -15,6 +15,9 @@ class AppSettings:
     chat_id: str = ''
     vk_user_id: str = ''
     use_sound: bool = True
+    sound_capture: bool = True
+    sound_success: bool = True
+    sound_error: bool = True
     screenshot_delay: float = 0.7
     log_display_mode: str = 'all'
     theme: str = 'Dark Orange'
@@ -25,7 +28,8 @@ class AppSettings:
 
 _COLUMNS = (
     'nick', 'logs', 'platform', 'bot_id', 'chat_id', 'vk_user_id',
-    'use_sound', 'screenshot_delay', 'log_display_mode', 'theme',
+    'use_sound', 'sound_capture', 'sound_success', 'sound_error',
+    'screenshot_delay', 'log_display_mode', 'theme',
     'bind_keycode', 'verified_bot_id', 'verified_chat_id',
 )
 
@@ -50,6 +54,9 @@ def load_settings() -> AppSettings:
         chat_id=row['chat_id'] or '',
         vk_user_id=row['vk_user_id'] or '',
         use_sound=bool(row['use_sound']),
+        sound_capture=bool(row['sound_capture']) if 'sound_capture' in row.keys() else bool(row['use_sound']),
+        sound_success=bool(row['sound_success']) if 'sound_success' in row.keys() else bool(row['use_sound']),
+        sound_error=bool(row['sound_error']) if 'sound_error' in row.keys() else bool(row['use_sound']),
         screenshot_delay=float(row['screenshot_delay'] if row['screenshot_delay'] is not None else 0.7),
         log_display_mode=row['log_display_mode'] or 'all',
         theme=row['theme'] or 'Dark Orange',
@@ -69,6 +76,9 @@ def save_settings(settings: AppSettings) -> AppSettings:
         settings.chat_id or '',
         settings.vk_user_id or '',
         1 if settings.use_sound else 0,
+        1 if settings.sound_capture else 0,
+        1 if settings.sound_success else 0,
+        1 if settings.sound_error else 0,
         float(settings.screenshot_delay) if settings.screenshot_delay is not None else 0.7,
         settings.log_display_mode or 'all',
         settings.theme or 'Dark Orange',

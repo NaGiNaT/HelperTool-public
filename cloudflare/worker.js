@@ -15,35 +15,52 @@ export default {
 
     try {
       const job = await readJob(request);
+      if (!job) {
+        return new Response("bad request", { status: 400 });
+      }
       if (job.action === "tg_log") {
         await sendTelegramLog(env, job.text);
         return Response.json({ ok: true });
       }
       if (job.action === "vk_upload_server") {
         const server = await vkCall(env, "photos.getMessagesUploadServer", { peer_id: job.peerId });
-        if (!server.response || !server.response.upload_url) {
-          throw new Error("vk upload server failed");
+        if (!server?.upload_url) {
+          throw new VkError("photos.getMessagesUploadServer");
         }
-        return Response.json({ ok: true, upload_url: server.response.upload_url });
+        return Response.json({ ok: true, upload_url: server.upload_url });
       }
       if (job.action === "vk_message") {
-        await sendVk(env, job.peerId, job.text, job.uploaded);
+        await sendVk(env, job);
         return Response.json({ ok: true });
       }
       return new Response("unknown action", { status: 400 });
     } catch (error) {
-      const message = error && error.message ? error.message : String(error);
-      return new Response(message, { status: 500 });
+      if (error instanceof VkError) {
+        return Response.json({ ok: false, stage: error.stage, vk_code: error.code },
+          { status: error.status });
+      }
+      // Never forward exception text, upload URLs or upstream request parameters.
+      return Response.json({ ok: false }, { status: 502 });
     }
   },
 };
 
 async function readJob(request) {
   const body = await request.json();
+  // Older clients omit random_id. New clients keep one ID across all retries.
+  const randomId = body.random_id ?? (1 + Math.floor(Math.random() * 2147483647));
+  if (!Number.isInteger(randomId) || randomId <= 0 || randomId > 2147483647) {
+    return null;
+  }
+  const hasUpload = ["uploaded_photo", "uploaded_server", "uploaded_hash"].some(k => k in body);
+  if (hasUpload && (!body.uploaded_photo || body.uploaded_photo === "[]" ||
+      !body.uploaded_hash || !/^\d+$/.test(String(body.uploaded_server)))) {
+    return null;
+  }
   const uploaded = body.uploaded_photo
     ? {
         photo: String(body.uploaded_photo),
-        server: String(body.uploaded_server || ""),
+        server: String(body.uploaded_server),
         hash: String(body.uploaded_hash || ""),
       }
     : null;
@@ -51,6 +68,7 @@ async function readJob(request) {
     action: String(body.action || ""),
     text: String(body.text || ""),
     peerId: String(body.peer_id || ""),
+    randomId,
     uploaded,
   };
 }
@@ -74,16 +92,16 @@ async function sendTelegramLog(env, text) {
   }
 }
 
-async function sendVk(env, peerId, message, uploaded) {
+async function sendVk(env, {peerId, text, uploaded, randomId}) {
   const attachment = uploaded ? await saveVkPhoto(env, uploaded) : "";
-  const data = await vkCall(env, "messages.send", {
+  const messageId = await vkCall(env, "messages.send", {
     peer_id: peerId,
-    random_id: String(Math.floor(Math.random() * 1_000_000_000)),
-    message,
+    random_id: String(randomId),
+    message: text,
     attachment,
   });
-  if (data.error) {
-    throw new Error("vk send failed");
+  if (!Number.isInteger(messageId) || messageId <= 0) {
+    throw new VkError("messages.send");
   }
 }
 
@@ -93,11 +111,20 @@ async function saveVkPhoto(env, uploaded) {
     server: uploaded.server,
     hash: uploaded.hash,
   });
-  const photo = saved.response && saved.response[0];
-  if (!photo) {
-    throw new Error("vk save photo failed");
+  const photo = saved?.[0];
+  if (!photo?.owner_id || !photo.id) {
+    throw new VkError("photos.saveMessagesPhoto", 0, 409);
   }
   return `photo${photo.owner_id}_${photo.id}`;
+}
+
+class VkError extends Error {
+  constructor(stage, code = 0, status = 502) {
+    super(stage);
+    this.stage = stage;
+    this.code = code;
+    this.status = status;
+  }
 }
 
 async function vkCall(env, method, fields) {
@@ -110,9 +137,24 @@ async function vkCall(env, method, fields) {
       body.set(key, value);
     }
   }
-  const response = await fetch(`https://api.vk.com/method/${method}`, {
-    method: "POST",
-    body,
-  });
-  return response.json();
+  let data;
+  try {
+    const response = await fetch(`https://api.vk.com/method/${method}`, {
+      method: "POST", body, signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) {
+      throw new VkError(method, 0, response.status === 429 ? 429 : 502);
+    }
+    data = await response.json();
+  } catch (error) {
+    throw error instanceof VkError ? error : new VkError(method);
+  }
+  if (data?.error) {
+    const code = Number(data.error.error_code) || 0;
+    const expired = method === "photos.saveMessagesPhoto" && [100, 121, 129].includes(code);
+    const status = expired ? 409 : [6, 9, 29].includes(code) ? 429 :
+      [1, 10].includes(code) ? 502 : 400;
+    throw new VkError(method, code, status);
+  }
+  return data?.response;
 }

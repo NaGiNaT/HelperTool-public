@@ -25,6 +25,27 @@ CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS operations (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    destination TEXT NOT NULL,
+    photo_path TEXT,
+    payload_json TEXT,
+    event_json TEXT,
+    vk_random_id INTEGER,
+    vk_uploaded_json TEXT,
+    vk_use_jpeg INTEGER NOT NULL DEFAULT 0,
+    failures INTEGER NOT NULL DEFAULT 0,
+    next_retry_at REAL,
+    result_message TEXT,
+    stats_counted INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    finished_at REAL
+);
 """
 
 
@@ -49,6 +70,16 @@ def init_schema():
     with connect() as conn:
         conn.executescript(SCHEMA)
         conn.execute("INSERT OR IGNORE INTO settings (id) VALUES (1)")
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(settings)")}
+        added = False
+        for name in ("sound_capture", "sound_success", "sound_error"):
+            if name not in columns:
+                conn.execute(f"ALTER TABLE settings ADD COLUMN {name} INTEGER NOT NULL DEFAULT 1")
+                added = True
+        if added:
+            conn.execute(
+                "UPDATE settings SET sound_capture = use_sound, sound_success = use_sound, sound_error = use_sound"
+            )
 
 
 def get_meta(key: str, default: str = None):

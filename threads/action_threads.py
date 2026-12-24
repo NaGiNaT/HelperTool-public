@@ -1,7 +1,7 @@
 import datetime
-import random
 import re
 import time as tm
+from uuid import uuid4
 
 import pyautogui as pag
 from PyQt5.QtCore import QThread, pyqtSignal
@@ -45,9 +45,13 @@ class CaptureThread(QThread):
 
         if self.should_stop:
             return
-        screenshot = pag.screenshot()
-        randid = int(datetime.datetime.now().timestamp() * 1000) + random.randint(1, 999)
-        screenshot.save(screenshot_path(str(randid)))
+        try:
+            screenshot = pag.screenshot()
+            photo_id = uuid4().hex
+            screenshot.save(screenshot_path(photo_id))
+        except Exception:
+            self.finished_signal.emit(None)
+            return
 
         time_match = re.search(r'\[(\d{2}:\d{2}:\d{2})', self.event.line)
         timesi = time_match.group(1) if time_match else '00:00:00'
@@ -62,7 +66,7 @@ class CaptureThread(QThread):
                 reason=self.event.reason,
                 dating=current_date,
                 timing=last_time,
-                photoid=str(randid),
+                photoid=photo_id,
             ))
 
 
@@ -112,14 +116,12 @@ class ScreenshotThread(QThread):
         if self.should_stop:
             return
         try:
-            filename = screenshot_path(
-                f'screenshot_{datetime.datetime.now().strftime("%Y%m%d_%H%M%S")}.png'
-            )
+            filename = screenshot_path(uuid4().hex)
             if not self.should_stop:
                 screenshot = pag.screenshot()
                 screenshot.save(filename)
             if not self.should_stop:
-                self.finished_signal.emit(True, f'[SYSTEM] Скриншот создан: {filename}', filename)
+                self.finished_signal.emit(True, '', filename)
         except Exception as e:
             if not self.should_stop:
                 self.finished_signal.emit(False, f'[ERROR] Ошибка при создании скриншота: {e}', '')

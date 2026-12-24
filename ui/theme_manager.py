@@ -18,6 +18,9 @@ THEMES = {
         "success": "#A6E3A1",
         "chat": "#CDD6F4",
         "chat_shadow": "0 0 2px rgba(255,255,255,0.3)",
+        "mute": "#FF9F43",
+        "warn": "#F9E2AF",
+        "kick": "#F9E2AF",
     },
     "Dark Blue": {
         "primary": "#89B4FA",
@@ -34,6 +37,9 @@ THEMES = {
         "success": "#A6E3A1",
         "chat": "#CDD6F4",
         "chat_shadow": "0 0 2px rgba(255,255,255,0.3)",
+        "mute": "#FF9F43",
+        "warn": "#F9E2AF",
+        "kick": "#F9E2AF",
     },
     "Light White": {
         "primary": "#2563EB",
@@ -50,6 +56,9 @@ THEMES = {
         "success": "#16A34A",
         "chat": "#1E293B",
         "chat_shadow": "none",
+        "mute": "#EA580C",
+        "warn": "#CA8A04",
+        "kick": "#CA8A04",
     },
     "Purple": {
         "primary": "#CBA6F7",
@@ -66,6 +75,104 @@ THEMES = {
         "success": "#9ECE6A",
         "chat": "#C0CAF5",
         "chat_shadow": "0 0 2px rgba(255,255,255,0.3)",
+        "mute": "#FF9F43",
+        "warn": "#E0AF68",
+        "kick": "#E0AF68",
+    },
+    "Midnight": {
+        "primary": "#22D3EE",
+        "primary_hover": "#67E8F9",
+        "primary_pressed": "#06B6D4",
+        "background": "#09090B",
+        "secondary": "#18181B",
+        "secondary_hover": "#27272A",
+        "text": "#F4F4F5",
+        "text_secondary": "#A1A1AA",
+        "accent": "#67E8F9",
+        "error": "#FB7185",
+        "warning": "#FDE68A",
+        "success": "#86EFAC",
+        "chat": "#F4F4F5",
+        "chat_shadow": "0 0 2px rgba(255,255,255,0.25)",
+        "mute": "#FB923C",
+        "warn": "#FDE68A",
+        "kick": "#FDE68A",
+    },
+    "Forest": {
+        "primary": "#34D399",
+        "primary_hover": "#6EE7B7",
+        "primary_pressed": "#10B981",
+        "background": "#10211A",
+        "secondary": "#1B3329",
+        "secondary_hover": "#27483A",
+        "text": "#E7F6EE",
+        "text_secondary": "#A7C4B5",
+        "accent": "#6EE7B7",
+        "error": "#FCA5A5",
+        "warning": "#FDE68A",
+        "success": "#86EFAC",
+        "chat": "#E7F6EE",
+        "chat_shadow": "0 0 2px rgba(255,255,255,0.2)",
+        "mute": "#FDBA74",
+        "warn": "#FDE68A",
+        "kick": "#FDE68A",
+    },
+    "Rose": {
+        "primary": "#FB7185",
+        "primary_hover": "#FDA4AF",
+        "primary_pressed": "#F43F5E",
+        "background": "#1C1216",
+        "secondary": "#2A1C22",
+        "secondary_hover": "#3D2831",
+        "text": "#FFF1F2",
+        "text_secondary": "#E7C6CE",
+        "accent": "#FDA4AF",
+        "error": "#FB7185",
+        "warning": "#FDE68A",
+        "success": "#86EFAC",
+        "chat": "#FFF1F2",
+        "chat_shadow": "0 0 2px rgba(255,255,255,0.2)",
+        "mute": "#FDBA74",
+        "warn": "#FDE68A",
+        "kick": "#FDE68A",
+    },
+    "Graphite": {
+        "primary": "#A3A3A3",
+        "primary_hover": "#D4D4D4",
+        "primary_pressed": "#737373",
+        "background": "#171717",
+        "secondary": "#262626",
+        "secondary_hover": "#404040",
+        "text": "#F5F5F5",
+        "text_secondary": "#A3A3A3",
+        "accent": "#E5E5E5",
+        "error": "#F87171",
+        "warning": "#FACC15",
+        "success": "#4ADE80",
+        "chat": "#F5F5F5",
+        "chat_shadow": "0 0 2px rgba(255,255,255,0.2)",
+        "mute": "#FB923C",
+        "warn": "#FACC15",
+        "kick": "#FACC15",
+    },
+    "Light Sand": {
+        "primary": "#C2410C",
+        "primary_hover": "#EA580C",
+        "primary_pressed": "#9A3412",
+        "background": "#FFF7ED",
+        "secondary": "#FFEDD5",
+        "secondary_hover": "#FED7AA",
+        "text": "#431407",
+        "text_secondary": "#9A3412",
+        "accent": "#C2410C",
+        "error": "#B91C1C",
+        "warning": "#A16207",
+        "success": "#15803D",
+        "chat": "#431407",
+        "chat_shadow": "none",
+        "mute": "#C2410C",
+        "warn": "#A16207",
+        "kick": "#A16207",
     },
 }
 
@@ -315,96 +422,6 @@ def accent_button_style(theme_name: str) -> str:
     )
 
 
-def checkbox_style(theme_name: str) -> str:
-    t = theme(theme_name)
-    return f"""
-    QCheckBox {{
-        color: {t['text']};
-        font-size: 14px;
-        font-weight: normal;
-        background: transparent;
-        spacing: 8px;
-        border: none;
-    }}
-    QCheckBox::indicator {{
-        width: 18px;
-        height: 18px;
-        border: 2px solid {t['secondary_hover']};
-        border-radius: 4px;
-        background: {t['secondary']};
-    }}
-    QCheckBox::indicator:checked {{
-        background: {t['primary']};
-        border-color: {t['primary']};
-    }}
-    QCheckBox::indicator:hover {{
-        border: 2px solid {t['primary_hover']};
-    }}
-    """
-
-
-def slider_style(theme_name: str) -> str:
-    t = theme(theme_name)
-    return f"""
-    QSlider {{ background: transparent; border: none; min-height: 22px; }}
-    QSlider::groove:horizontal {{
-        border: none;
-        height: 4px;
-        background: {t['secondary_hover']};
-        border-radius: 2px;
-        margin: 0 2px;
-    }}
-    QSlider::sub-page:horizontal {{
-        background: {t['primary']};
-        border-radius: 2px;
-    }}
-    QSlider::handle:horizontal {{
-        background: {t['primary']};
-        border: none;
-        width: 16px;
-        height: 16px;
-        margin: -6px 0;
-        border-radius: 8px;
-    }}
-    QSlider::handle:horizontal:hover {{ background: {t['primary_hover']}; }}
-    """
-
-
-def field_label_style(theme_name: str) -> str:
-    t = theme(theme_name)
-    return (
-        f"color: {t['text']}; background: transparent; "
-        f"border: 1px solid {t['secondary_hover']}; border-radius: 8px; "
-        f"font-size: 14px; font-weight: bold; padding: 0px 10px; margin: 0px;"
-    )
-
-
-def stat_label_style(theme_name: str) -> str:
-    t = theme(theme_name)
-    return (
-        f"font-size: 14px; background-color: {t['secondary']}; padding: 10px; "
-        f"border-radius: 5px; border: 1px solid {t['secondary_hover']}; color: {t['text']};"
-    )
-
-
-def session_label_style(theme_name: str) -> str:
-    t = theme(theme_name)
-    return (
-        f"font-size: 14px; font-weight: bold; color: {t['accent']}; "
-        f"background-color: {t['secondary']}; padding: 8px 12px; border-radius: 8px; "
-        f"border: 1px solid {t['secondary_hover']}; min-width: 120px;"
-    )
-
-
-def bind_label_style(theme_name: str) -> str:
-    t = theme(theme_name)
-    return (
-        f"font-size: 14px; color: {t['primary']}; padding: 8px; "
-        f"background-color: {t['secondary']}; border-radius: 5px; "
-        f"border: 1px solid {t['secondary_hover']};"
-    )
-
-
 def log_output_style(theme_name: str) -> str:
     t = theme(theme_name)
     return (
@@ -423,14 +440,17 @@ def main_window_stylesheet(theme_name: str) -> str:
     t = theme(theme_name)
     return f"""
     QWidget {{ background: transparent; color: {t['text']}; font-family: 'Segoe UI', Arial; }}
-    QTextEdit {{ background-color: {t['secondary']}; color: {t['text']}; border: 1px solid {t['secondary_hover']}; border-radius: 5px; padding: 10px; font-family: 'Cascadia Code', 'Courier New', monospace; font-size: 12px; selection-background-color: {t['primary']}; }}
-    QLabel {{ color: {t['text']}; padding: 5px; }}
-    QPushButton {{ background-color: {t['primary']}; color: white; border: none; border-radius: 5px; padding: 10px 20px; font-size: 14px; font-weight: bold; }}
-    QPushButton:hover {{ background-color: {t['primary_hover']}; }}
-    QPushButton:pressed {{ background-color: {t['primary_pressed']}; }}
+    QTextEdit {{ background-color: {t['secondary']}; color: {t['text']}; border: 1px solid {t['secondary_hover']}; border-radius: 12px; padding: 12px; font-family: 'Cascadia Code', 'Courier New', monospace; font-size: 12px; selection-background-color: {t['primary']}; }}
+    QLabel {{ color: {t['text']}; padding: 2px; }}
+    QPushButton {{ background-color: {t['secondary']}; color: {t['text']}; border: 1px solid {t['secondary_hover']}; border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 600; }}
+    QPushButton:hover {{ background-color: {t['secondary_hover']}; border-color: {t['primary']}; }}
+    QPushButton:pressed {{ background-color: {t['primary']}; color: white; }}
     QPushButton:disabled {{ background-color: {t['secondary']}; color: {t['text_secondary']}; }}
+    QLineEdit, QComboBox, QListWidget {{ background-color: {t['secondary']}; color: {t['text']}; border: 1px solid {t['secondary_hover']}; border-radius: 8px; padding: 6px; }}
     QMenu {{ background-color: {t['background']}; color: {t['text']}; border: 1px solid {t['secondary_hover']}; }}
     QMenu::item:selected {{ background-color: {t['primary']}; }}
+    QScrollArea {{ border: none; background: transparent; }}
+    QLabel#settingsTitle {{ font-size: 22px; font-weight: 700; padding: 0; }}
     """
 
 

@@ -9,7 +9,8 @@ from updater import check_for_update, get_release_page_url
 from core.paths import ensure_data_dir, resource_path
 from core.helpers import cleanup, init_local_storage
 import core.globals as g
-from ui.setup_window import SetupWindow
+from ui.main_window import MainWindow
+from core.globals import reload_globals_from_config
 
 
 if __name__ == "__main__":
@@ -50,8 +51,11 @@ if __name__ == "__main__":
             print(f"[SYSTEM] Доступна новая версия: {new_version}")
             print(f"[SYSTEM] Скачайте: {get_release_page_url()}")
 
-        setup_window = SetupWindow()
-        setup_window.show()
+        reload_globals_from_config()
+        window = MainWindow()
+        g.main_window = window
+        window.show()
+        window.start_session()
 
         exit_code = app.exec_()
         if g.main_window and hasattr(g.main_window, 'log_monitor'):
