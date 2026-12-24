@@ -22,9 +22,7 @@ from core.helpers import gui_print, play_sound
 from core.settings import load_settings, update_settings
 from core.globals import (
     gui_messages_buffer, platform, vk_user_id,
-    my_nickname, using_sounds_in_program,
-    log_display_mode, put_do_logov,
-    all_mutes, all_warns, all_kicks, previous_sender
+    previous_sender
 )
 from config import VERSION
 from domain.parser import parse_moderation_line
@@ -67,7 +65,8 @@ class MainWindow(BaseWindow):
         self.session_timer.timeout.connect(self._update_session_timer)
         self.session_timer.start(1000)
 
-        self.filter_new_messages = (log_display_mode == 'chat')
+        import core.globals as g
+        self.filter_new_messages = (g.log_display_mode == 'chat')
 
         self.current_bind_keycode = None
         self.setting_bind_mode = False
@@ -88,7 +87,8 @@ class MainWindow(BaseWindow):
         self._check_update_and_show_button()
         self._queue_restored = False
 
-        self.logs_path = put_do_logov
+        import core.globals as g
+        self.logs_path = g.put_do_logov
         self.log_monitor = LogMonitorThread(self.logs_path)
         self.log_monitor.update_signal.connect(self.log_message)
         self.log_monitor.log_line_signal.connect(self.process_log_line)
@@ -177,8 +177,10 @@ class MainWindow(BaseWindow):
         has_update, new_version, download_url = check_for_update()
         if has_update and download_url:
             self.update_btn.setVisible(True)
-            self.update_btn.setText(f"v{new_version}")
+            self.update_btn.setText("Обновить")
+            self.update_btn.setToolTip(f"Доступна версия {new_version}. Нажмите, чтобы скачать и установить.")
             self._update_download_url = download_url
+            self._update_version = new_version
             gui_print(f"[SYSTEM] Доступна новая версия: {new_version}")
         else:
             self.update_btn.setVisible(False)
@@ -204,7 +206,7 @@ class MainWindow(BaseWindow):
         else:
             gui_print(f"[ERROR] Ошибка скачивания обновления: {filepath_or_error}")
             self.update_btn.setEnabled(True)
-            self.update_btn.setText("Ошибка")
+            self.update_btn.setText("Обновить")
 
     def _restart_with_update(self, new_exe_path):
         if not getattr(sys, 'frozen', False):
@@ -257,9 +259,9 @@ del "%~f0"
         self.title_bar = TitleBar(f"HelperTool  {VERSION}", self)
         self.title_label = self.title_bar.title_label
 
-        self.update_btn = QPushButton("Обновление")
-        self.update_btn.setFixedSize(100, 24)
-        self.update_btn.setToolTip("Скачать новую версию")
+        self.update_btn = QPushButton("Обновить")
+        self.update_btn.setFixedSize(110, 24)
+        self.update_btn.setToolTip("Скачать и установить новую версию")
         self.update_btn.setVisible(False)
         self.update_btn.clicked.connect(self._start_update_download)
         self.title_bar.add_widget(self.update_btn)
@@ -344,8 +346,8 @@ del "%~f0"
         self._update_log_mode_btn_style()
 
     def setup_initial_display(self):
-        global log_display_mode
-        self.filter_new_messages = (log_display_mode == 'chat')
+        import core.globals as g
+        self.filter_new_messages = (g.log_display_mode == 'chat')
         self._update_log_mode_btn_style()
 
     def start_session(self):
@@ -453,9 +455,10 @@ del "%~f0"
         gui_messages_buffer.clear()
 
     def update_stats(self):
-        self.mute_card.set_value(all_mutes)
-        self.warn_card.set_value(all_warns)
-        self.kick_card.set_value(all_kicks)
+        import core.globals as g
+        self.mute_card.set_value(g.all_mutes)
+        self.warn_card.set_value(g.all_warns)
+        self.kick_card.set_value(g.all_kicks)
         self._refresh_status_bar()
 
     def _refresh_status_bar(self):
@@ -493,9 +496,9 @@ del "%~f0"
             self.log_mode_btn.setText("Журнал: только чат" if chat_only else "Журнал: все логи")
 
     def _save_log_display_mode(self):
-        global log_display_mode
+        import core.globals as g
         try:
-            update_settings(log_display_mode=log_display_mode)
+            update_settings(log_display_mode=g.log_display_mode)
         except Exception as e:
             gui_print(f"[ERROR] Ошибка сохранения режима отображения: {e}")
 
@@ -556,13 +559,14 @@ del "%~f0"
             sb.setValue(cp)
 
     def process_log_line(self, line):
-        global previous_sender, my_nickname
+        global previous_sender
+        import core.globals as g
         if previous_sender == line:
             return
         if not self.filter_new_messages or '[CHAT]' in line:
             self.log_message(line)
         try:
-            event = parse_moderation_line(line, my_nickname)
+            event = parse_moderation_line(line, g.my_nickname)
             if event is None:
                 return
             previous_sender = line

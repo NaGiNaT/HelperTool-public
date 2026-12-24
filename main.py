@@ -10,7 +10,6 @@ from core.paths import ensure_data_dir
 from core.helpers import cleanup, init_local_storage
 from core.app_icon import apply_native_icon, apply_qt_icon, set_process_app_id
 import core.globals as g
-from ui.main_window import MainWindow
 from core.globals import reload_globals_from_config
 
 
@@ -52,6 +51,7 @@ if __name__ == "__main__":
             print(f"[SYSTEM] Скачайте: {get_release_page_url()}")
 
         reload_globals_from_config()
+        from ui.main_window import MainWindow
         window = MainWindow()
         g.main_window = window
         apply_qt_icon(app, window)

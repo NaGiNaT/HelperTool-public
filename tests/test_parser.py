@@ -18,6 +18,45 @@ class ParserTests(unittest.TestCase):
         self.assertIn('<code>tag123</code>', event.target_html)
         self.assertEqual(event.reason, 'флуд в чате')
 
+    def test_real_mute_line(self):
+        line = (
+            '[00:37:17] [Client thread/INFO] [CHAT] 㰳 H ┃ NaGiNaT замутил игрока '
+            'GOD ┃ Tawerka_ на 5 часов по причине: 2.7'
+        )
+        event = parse_moderation_line(line, 'NaGiNaT')
+        self.assertIsNotNone(event)
+        self.assertEqual(event.event_type, PunishmentType.MUTE)
+        self.assertEqual(event.reason, '2.7')
+        self.assertIn('<code>Tawerka_</code>', event.target_html)
+
+    def test_real_warn_line(self):
+        line = (
+            '[22:08:56] [Client thread/INFO] [CHAT] H ┃ TIMA_8_999 предупредил игрока '
+            'V+ ┃ Timur20098 по причине: не флуди'
+        )
+        event = parse_moderation_line(line, 'TIMA_8_999')
+        self.assertIsNotNone(event)
+        self.assertEqual(event.event_type, PunishmentType.WARN)
+        self.assertEqual(event.reason, 'не флуди')
+
+    def test_real_kick_line(self):
+        line = (
+            '[22:03:37] [Client thread/INFO] [CHAT] 㰳 M ┃ qwizzmi  кикнул игрока '
+            'baggdar по причине: смени скин'
+        )
+        event = parse_moderation_line(line, 'qwizzmi')
+        self.assertIsNotNone(event)
+        self.assertEqual(event.event_type, PunishmentType.KICK)
+        self.assertEqual(event.reason, 'смени скин')
+
+    def test_missing_nickname_skips_real_mute(self):
+        line = (
+            '[00:37:17] [Client thread/INFO] [CHAT] 㰳 H ┃ NaGiNaT замутил игрока '
+            'GOD ┃ Tawerka_ на 5 часов по причине: 2.7'
+        )
+        self.assertIsNone(parse_moderation_line(line, None))
+        self.assertIsNone(parse_moderation_line(line, ''))
+
     def test_warn_without_tag(self):
         line = (
             '[01:02:03] MOD Helper MyNick предупредил игрока PlayerOne '
