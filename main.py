@@ -1,13 +1,14 @@
 import sys
 import os
 from PyQt5.QtWidgets import QApplication, QMessageBox
-from PyQt5.QtCore import QMetaType
-from PyQt5.QtGui import QTextCursor, QIcon
+from PyQt5.QtCore import QMetaType, QTimer
+from PyQt5.QtGui import QTextCursor
 
 from config import check_config
 from updater import check_for_update, get_release_page_url
-from core.paths import ensure_data_dir, resource_path
+from core.paths import ensure_data_dir
 from core.helpers import cleanup, init_local_storage
+from core.app_icon import apply_native_icon, apply_qt_icon, set_process_app_id
 import core.globals as g
 from ui.main_window import MainWindow
 from core.globals import reload_globals_from_config
@@ -16,13 +17,12 @@ from core.globals import reload_globals_from_config
 if __name__ == "__main__":
     try:
         ensure_data_dir()
+        set_process_app_id()
 
         app = QApplication(sys.argv)
 
         try:
-            icon_path = resource_path(os.path.join('path', 'icon.ico'))
-            if os.path.exists(icon_path):
-                app.setWindowIcon(QIcon(icon_path))
+            apply_qt_icon(app)
         except Exception as e:
             print(f"[WARNING] Файл иконки не найден: {e}")
 
@@ -54,7 +54,11 @@ if __name__ == "__main__":
         reload_globals_from_config()
         window = MainWindow()
         g.main_window = window
+        apply_qt_icon(app, window)
         window.show()
+        apply_native_icon(window)
+        QTimer.singleShot(0, lambda: apply_native_icon(window))
+        QTimer.singleShot(400, lambda: apply_native_icon(window))
         window.start_session()
 
         exit_code = app.exec_()

@@ -43,6 +43,7 @@ class MainWindow(BaseWindow):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setWindowTitle("HelperTool")
         self.setMinimumSize(800, 560)
         self.resize(900, 640)
 
