@@ -1,7 +1,7 @@
 import os
 
-from PyQt5.QtCore import Qt, QPropertyAnimation, QEasingCurve, pyqtProperty, QSize
-from PyQt5.QtGui import QColor, QPainter, QPen
+from PyQt5.QtCore import Qt, QPropertyAnimation, QEasingCurve, pyqtProperty, QSize, QRectF
+from PyQt5.QtGui import QColor, QFont, QPainter, QPen, QLinearGradient
 from PyQt5.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame, QHBoxLayout, QPushButton
 
 
@@ -304,3 +304,167 @@ class QueueCard(QFrame):
         self.meta_label.setStyleSheet(f"color: {color}; background: transparent; font-size: 12px;")
         self.reason_label.setStyleSheet(f"color: {theme['text_secondary']}; background: transparent; font-size: 12px;")
         self.detail_label.setStyleSheet(f"color: {detail}; background: transparent; font-size: 12px; font-weight: 600;")
+
+
+def _mix_color(start, end, amount):
+    amount = max(0.0, min(1.0, amount))
+    return QColor(
+        int(start.red() + (end.red() - start.red()) * amount),
+        int(start.green() + (end.green() - start.green()) * amount),
+        int(start.blue() + (end.blue() - start.blue()) * amount),
+    )
+
+
+def _luma(color):
+    return 0.299 * color.red() + 0.587 * color.green() + 0.114 * color.blue()
+
+
+def _label_color(fill):
+    if _luma(fill) > 168:
+        return QColor("#1A1A1A")
+    return QColor("white")
+
+
+class UpdateButton(QPushButton):
+    """Theme-gradient button whose outline pulses when an update is available."""
+
+    def __init__(self, parent=None):
+        super().__init__("Обновить", parent)
+        self.setFixedSize(96, 22)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFlat(True)
+        self.setAttribute(Qt.WA_Hover, True)
+        self.setStyleSheet(
+            "QPushButton { background: transparent; border: none; color: white; "
+            "padding: 0; margin: 0; font-size: 12px; font-weight: 400; }"
+        )
+        font = QFont("Segoe UI")
+        font.setPixelSize(12)
+        font.setWeight(QFont.Normal)
+        font.setBold(False)
+        self.setFont(font)
+        self._theme = None
+        self._pulse = 0.0
+        self._attention = False
+
+        self._pulse_anim = QPropertyAnimation(self, b"pulse", self)
+        self._pulse_anim.setDuration(1600)
+        self._pulse_anim.setStartValue(0.0)
+        self._pulse_anim.setKeyValueAt(0.5, 1.0)
+        self._pulse_anim.setEndValue(0.0)
+        self._pulse_anim.setEasingCurve(QEasingCurve.InOutSine)
+        self._pulse_anim.setLoopCount(-1)
+
+    def get_pulse(self):
+        return self._pulse
+
+    def set_pulse(self, value):
+        self._pulse = float(value)
+        self.update()
+
+    pulse = pyqtProperty(float, get_pulse, set_pulse)
+
+    def apply_theme(self, theme):
+        self._theme = theme
+        font = QFont("Segoe UI")
+        font.setPixelSize(12)
+        font.setWeight(QFont.Normal)
+        font.setBold(False)
+        self.setFont(font)
+        self.update()
+
+    def start_attention(self):
+        self._attention = True
+        if self._pulse_anim.state() != QPropertyAnimation.Running:
+            self._pulse_anim.start()
+        self.update()
+
+    def stop_attention(self):
+        self._attention = False
+        self._pulse_anim.stop()
+        self._pulse = 0.0
+        self.update()
+
+    def enterEvent(self, event):
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        outer = QRectF(self.rect()).adjusted(0.7, 0.7, -0.7, -0.7)
+        fill_rect = outer.adjusted(1.6, 1.6, -1.6, -1.6)
+        fill_radius = fill_rect.height() / 2.0
+        outer_radius = outer.height() / 2.0
+
+        if not self._theme:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor("#22D3EE"))
+            painter.drawRoundedRect(fill_rect, fill_radius, fill_radius)
+            painter.setFont(self.font())
+            painter.setPen(QColor("white"))
+            painter.drawText(self.rect(), Qt.AlignCenter, self.text())
+            return
+
+        primary = QColor(self._theme["primary"])
+        hover = QColor(self._theme["primary_hover"])
+        pressed = QColor(self._theme["primary_pressed"])
+        bright = _mix_color(hover, QColor("white"), 0.28)
+        pulse = self._pulse if self._attention and self.isEnabled() else 0.0
+
+        if not self.isEnabled():
+            left = QColor(primary)
+            right = QColor(hover)
+            left.setAlpha(170)
+            right.setAlpha(170)
+        elif self.isDown():
+            left = pressed
+            right = primary
+        elif self.underMouse():
+            left = hover
+            right = bright
+        else:
+            left = primary
+            right = hover
+
+        gradient = QLinearGradient(fill_rect.topLeft(), fill_rect.bottomRight())
+        gradient.setColorAt(0.0, left)
+        gradient.setColorAt(1.0, right)
+
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(gradient)
+        painter.drawRoundedRect(fill_rect, fill_radius, fill_radius)
+
+        highlight = QLinearGradient(fill_rect.topLeft(), fill_rect.bottomLeft())
+        highlight.setColorAt(0.0, QColor(255, 255, 255, 38))
+        highlight.setColorAt(0.45, QColor(255, 255, 255, 0))
+        painter.setBrush(highlight)
+        painter.drawRoundedRect(fill_rect, fill_radius, fill_radius)
+
+        if self._attention and self.isEnabled():
+            glow = QColor(bright)
+            glow.setAlpha(int(20 + 80 * pulse))
+            painter.setPen(QPen(glow, 2.2))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRoundedRect(outer, outer_radius, outer_radius)
+
+            border = QColor(bright)
+            border.setAlpha(int(70 + 170 * pulse))
+            painter.setPen(QPen(border, 1.05 + 0.55 * pulse))
+            painter.drawRoundedRect(
+                fill_rect.adjusted(-0.5, -0.5, 0.5, 0.5),
+                fill_radius + 0.5,
+                fill_radius + 0.5,
+            )
+
+        sample = _mix_color(left, right, 0.5)
+        text_color = _label_color(sample)
+        if not self.isEnabled():
+            text_color.setAlpha(210)
+        painter.setFont(self.font())
+        painter.setPen(text_color)
+        painter.drawText(self.rect(), Qt.AlignCenter, self.text())

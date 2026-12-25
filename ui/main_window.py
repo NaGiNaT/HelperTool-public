@@ -13,7 +13,7 @@ from ui.base_window import BaseWindow
 from ui.title_bar import TitleBar
 from ui.settings_panel import SettingsPanel, settings_ready
 from ui.queue_panel import QueuePanel
-from ui.panel_widgets import OnlineBadge, StatCard, ThemedToolTip
+from ui.panel_widgets import OnlineBadge, StatCard, ThemedToolTip, UpdateButton
 from ui.theme_manager import (
     THEMES, accent_button_style, log_output_style,
     main_window_stylesheet, toolbar_button_style,
@@ -150,8 +150,8 @@ class MainWindow(BaseWindow):
         self.settings_btn.setStyleSheet(toolbar)
         self.queue_btn.setStyleSheet(toolbar)
         self.clear_btn.setStyleSheet(toolbar)
-        self.update_btn.setStyleSheet(accent_button_style(self.current_theme))
         theme = self.themes[self.current_theme]
+        self.update_btn.apply_theme(theme)
         self.mute_card.flash_color = theme["mute"]
         self.warn_card.flash_color = theme["warn"]
         self.kick_card.flash_color = theme["kick"]
@@ -177,18 +177,22 @@ class MainWindow(BaseWindow):
         has_update, new_version, download_url = check_for_update()
         if has_update and download_url:
             self.update_btn.setVisible(True)
+            self.update_btn.setEnabled(True)
             self.update_btn.setText("Обновить")
             self.update_btn.setToolTip(f"Доступна версия {new_version}. Нажмите, чтобы скачать и установить.")
+            self.update_btn.start_attention()
             self._update_download_url = download_url
             self._update_version = new_version
             gui_print(f"[SYSTEM] Доступна новая версия: {new_version}")
         else:
+            self.update_btn.stop_attention()
             self.update_btn.setVisible(False)
 
     def _start_update_download(self):
         if not hasattr(self, '_update_download_url') or not self._update_download_url:
             gui_print("[ERROR] Ссылка для скачивания не найдена")
             return
+        self.update_btn.stop_attention()
         self.update_btn.setEnabled(False)
         self.update_btn.setText("Скачивание...")
         self.download_thread = UpdateDownloaderThread(self._update_download_url)
@@ -207,11 +211,15 @@ class MainWindow(BaseWindow):
             gui_print(f"[ERROR] Ошибка скачивания обновления: {filepath_or_error}")
             self.update_btn.setEnabled(True)
             self.update_btn.setText("Обновить")
+            self.update_btn.start_attention()
 
     def _restart_with_update(self, new_exe_path):
         if not getattr(sys, 'frozen', False):
             gui_print("[WARNING] Автообновление работает только в .exe")
             gui_print(f"[INFO] Новый файл скачан: {new_exe_path}")
+            self.update_btn.setEnabled(True)
+            self.update_btn.setText("Обновить")
+            self.update_btn.start_attention()
             return
 
         current_exe = sys.executable
@@ -259,8 +267,7 @@ del "%~f0"
         self.title_bar = TitleBar(f"HelperTool  {VERSION}", self)
         self.title_label = self.title_bar.title_label
 
-        self.update_btn = QPushButton("Обновить")
-        self.update_btn.setFixedSize(110, 24)
+        self.update_btn = UpdateButton(self)
         self.update_btn.setToolTip("Скачать и установить новую версию")
         self.update_btn.setVisible(False)
         self.update_btn.clicked.connect(self._start_update_download)

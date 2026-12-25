@@ -39,6 +39,28 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(event.event_type, PunishmentType.WARN)
         self.assertEqual(event.reason, 'не флуди')
 
+    def test_warn_reason_label_without_tag(self):
+        line = (
+            '[03:35:12] [Client thread/INFO] [CHAT] H ┃ NaGiNaT предупредил игрока '
+            'Just_Dead. Причина: Не флуди!'
+        )
+        event = parse_moderation_line(line, 'NaGiNaT')
+        self.assertIsNotNone(event)
+        self.assertEqual(event.event_type, PunishmentType.WARN)
+        self.assertEqual(event.target_html, '<code>Just_Dead</code>')
+        self.assertEqual(event.reason, 'Не флуди!')
+
+    def test_warn_reason_label_with_tag(self):
+        line = (
+            '[00:27:45] [Client thread/INFO] [CHAT] H ┃ NaGiNaT предупредил игрока '
+            'G ┃ VViar2. Причина: Не капси!'
+        )
+        event = parse_moderation_line(line, 'NaGiNaT')
+        self.assertIsNotNone(event)
+        self.assertEqual(event.event_type, PunishmentType.WARN)
+        self.assertIn('<code>VViar2</code>', event.target_html)
+        self.assertEqual(event.reason, 'Не капси!')
+
     def test_real_kick_line(self):
         line = (
             '[22:03:37] [Client thread/INFO] [CHAT] 㰳 M ┃ qwizzmi  кикнул игрока '

@@ -22,57 +22,73 @@ class _Response:
 
 
 class WorkerClientTests(unittest.TestCase):
-    def test_log_post_uses_secret_and_does_not_send_bot_tokens(self):
-        response = _Response(200, '{"ok": true}', {"ok": True})
+    def setUp(self):
+        worker_client._vk_token_cache = None
+        worker_client.WORKER_URL = "https://functions.yandexcloud.net/test"
+
+    def test_token_post_uses_secret_and_does_not_send_bot_tokens(self):
+        response = _Response(200, '{"ok": true}', {"ok": True, "token": "vk-token"})
         with patch("domain.worker_client.requests.post", return_value=response) as post:
-            worker_client.send_tg_log("Блюститель: <code>Nick</code>")
+            worker_client._vk_token()
 
         post.assert_called_once()
         args, kwargs = post.call_args
         self.assertEqual(args[0], worker_client.WORKER_URL)
-        self.assertEqual(kwargs["json"]["action"], "tg_log")
-        self.assertEqual(kwargs["json"]["text"], "Блюститель: <code>Nick</code>")
+        self.assertEqual(kwargs["json"]["action"], "vk_token")
         self.assertEqual(
-            kwargs["headers"]["Authorization"],
-            f"Bearer {worker_client.APP_SECRET}",
+            kwargs["headers"]["X-App-Secret"],
+            worker_client.APP_SECRET,
         )
+        self.assertNotIn("Authorization", kwargs["headers"])
         body = str(kwargs["json"])
         self.assertNotIn("VK_TOKEN", body)
         self.assertNotIn("TELEGRAM_REDIR", body)
 
     def test_vk_text_post_has_peer_and_no_photo(self):
-        response = _Response(200, '{"ok": true}', {"ok": True})
-        with patch("domain.worker_client.requests.post", return_value=response) as post:
+        token = _Response(200, payload={"ok": True, "token": "vk-token"})
+        sent = _Response(200, payload={"response": 15})
+        with patch("domain.worker_client.requests.post", side_effect=[token, sent]) as post:
             worker_client.send_vk_message("42", "мут")
 
-        _, kwargs = post.call_args
-        self.assertEqual(kwargs["json"]["action"], "vk_message")
-        self.assertEqual(kwargs["json"]["peer_id"], "42")
-        self.assertEqual(kwargs["json"]["text"], "мут")
-        self.assertNotIn("files", kwargs)
+        token_call = post.call_args_list[0]
+        self.assertEqual(token_call.kwargs["json"]["action"], "vk_token")
+        send_call = post.call_args_list[1]
+        self.assertEqual(send_call.args[0], "https://api.vk.com/method/messages.send")
+        self.assertEqual(send_call.kwargs["data"]["peer_id"], "42")
+        self.assertEqual(send_call.kwargs["data"]["message"], "мут")
+        self.assertNotIn("files", send_call.kwargs)
 
     def test_vk_photo_goes_to_vk_not_through_the_worker_file(self):
-        worker_upload = _Response(200, payload={"ok": True, "upload_url": "https://pu.vk.com/upload"})
+        token = _Response(200, payload={"ok": True, "token": "vk-token"})
+        upload_server = _Response(200, payload={"response": {"upload_url": "https://pu.vk.com/upload"}})
         vk_upload = _Response(200, payload={"server": 1, "photo": "pic", "hash": "abc"})
-        worker_send = _Response(200, payload={"ok": True})
+        saved = _Response(200, payload={"response": [{"owner_id": 1, "id": 2}]})
+        sent = _Response(200, payload={"response": 15})
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as handle:
             handle.write(b"png")
             path = handle.name
         try:
             with patch(
                 "domain.worker_client.requests.post",
-                side_effect=[worker_upload, vk_upload, worker_send],
+                side_effect=[token, upload_server, vk_upload, saved, sent],
             ) as post:
                 worker_client.send_vk_message("7", "скрин", path)
-            self.assertEqual(post.call_args_list[0].kwargs["json"]["action"], "vk_upload_server")
-            vk_call = post.call_args_list[1]
+            self.assertEqual(post.call_args_list[0].kwargs["json"]["action"], "vk_token")
+            self.assertEqual(
+                post.call_args_list[1].args[0],
+                "https://api.vk.com/method/photos.getMessagesUploadServer",
+            )
+            vk_call = post.call_args_list[2]
             self.assertEqual(vk_call.args[0], "https://pu.vk.com/upload")
             self.assertIn("photo", vk_call.kwargs["files"])
-            sent = post.call_args_list[2].kwargs["json"]
-            self.assertEqual(sent["action"], "vk_message")
-            self.assertEqual(sent["uploaded_photo"], "pic")
+            self.assertEqual(
+                post.call_args_list[3].args[0],
+                "https://api.vk.com/method/photos.saveMessagesPhoto",
+            )
+            self.assertEqual(post.call_args_list[4].args[0], "https://api.vk.com/method/messages.send")
+            self.assertEqual(post.call_args_list[4].kwargs["data"]["attachment"], "photo1_2")
             self.assertNotIn("files", post.call_args_list[0].kwargs)
-            self.assertNotIn("files", post.call_args_list[2].kwargs)
+            self.assertNotIn("files", post.call_args_list[4].kwargs)
         finally:
             os.remove(path)
 
@@ -80,7 +96,7 @@ class WorkerClientTests(unittest.TestCase):
         response = _Response(401, "unauthorized")
         with patch("domain.worker_client.requests.post", return_value=response):
             with self.assertRaises(RuntimeError) as caught:
-                worker_client.send_tg_log("текст")
+                worker_client._vk_token()
         self.assertIn("401", str(caught.exception))
         self.assertNotIn("unauthorized", str(caught.exception))
 
@@ -101,14 +117,13 @@ class NotifierTests(unittest.TestCase):
             photoid=photoid,
         )
 
-    def test_telegram_kick_sends_text_and_log_without_photo(self):
+    def test_telegram_kick_sends_text_without_photo(self):
         from domain.events import PunishmentType
         from domain.notifier import TelegramNotifier
 
         bot = MagicMock()
         with patch("domain.notifier.g") as globals_mod, \
-                patch("domain.notifier.telebot.TeleBot", return_value=bot), \
-                patch("domain.notifier.send_tg_log") as log:
+                patch("domain.notifier.telebot.TeleBot", return_value=bot):
             globals_mod.bot_id = "1:token"
             ok, message = TelegramNotifier().send_punishment(self._payload(PunishmentType.KICK))
 
@@ -116,10 +131,9 @@ class NotifierTests(unittest.TestCase):
         self.assertIn("Кик", message)
         bot.send_message.assert_called_once()
         bot.send_photo.assert_not_called()
-        log.assert_called_once()
         self.assertEqual(bot.send_message.call_args[0][0], 100)
 
-    def test_telegram_mute_sends_log_and_photo(self):
+    def test_telegram_mute_sends_photo(self):
         from domain.events import PunishmentType
         from domain.notifier import TelegramNotifier
 
@@ -130,12 +144,10 @@ class NotifierTests(unittest.TestCase):
         try:
             with patch("domain.notifier.screenshot_path", return_value=path), \
                     patch("domain.notifier.g") as globals_mod, \
-                    patch("domain.notifier.telebot.TeleBot", return_value=bot), \
-                    patch("domain.notifier.send_tg_log") as log:
+                    patch("domain.notifier.telebot.TeleBot", return_value=bot):
                 globals_mod.bot_id = "1:token"
                 ok, _message = TelegramNotifier().send_punishment(self._payload(PunishmentType.MUTE))
             self.assertTrue(ok)
-            log.assert_called_once()
             bot.send_photo.assert_called_once()
             self.assertFalse(os.path.exists(path))
         finally:
@@ -263,6 +275,10 @@ class QueueTests(unittest.TestCase):
 
 
 class DeliveryRetryTests(unittest.TestCase):
+    def setUp(self):
+        worker_client._vk_token_cache = None
+        worker_client.WORKER_URL = "https://functions.yandexcloud.net/test"
+
     def _png(self):
         from PIL import Image
 
@@ -273,48 +289,53 @@ class DeliveryRetryTests(unittest.TestCase):
 
     def test_retry_reuses_random_id_and_uploaded_photo(self):
         state = worker_client.VkDelivery()
-        upload = _Response(200, payload={"ok": True, "upload_url": "https://pu.vk.com/upload"})
-        saved = _Response(200, payload={"server": 1, "photo": "pic", "hash": "abc"})
-        failed = _Response(502, payload={"ok": False})
-        sent = _Response(200, payload={"ok": True})
+        token = _Response(200, payload={"ok": True, "token": "vk-token"})
+        upload = _Response(200, payload={"response": {"upload_url": "https://pu.vk.com/upload"}})
+        saved_upload = _Response(200, payload={"server": 1, "photo": "pic", "hash": "abc"})
+        saved_photo = _Response(200, payload={"response": [{"owner_id": 1, "id": 2}]})
+        failed = _Response(502, payload={"error": {"error_code": 10}})
+        sent = _Response(200, payload={"response": 15})
         path = self._png()
         try:
             with patch(
                 "domain.worker_client.requests.post",
-                side_effect=[upload, saved, failed, sent],
+                side_effect=[token, upload, saved_upload, saved_photo, failed, sent],
             ) as post:
                 with self.assertRaises(worker_client.DeliveryError) as caught:
                     worker_client.send_vk_message("7", "скрин", path, state=state)
                 self.assertTrue(caught.exception.retry)
                 worker_client.send_vk_message("7", "скрин", path, state=state)
-            first = post.call_args_list[2].kwargs["json"]
-            second = post.call_args_list[3].kwargs["json"]
-            self.assertEqual(first["random_id"], state.random_id)
-            self.assertEqual(second["random_id"], state.random_id)
-            self.assertEqual(second["uploaded_photo"], "pic")
-            self.assertEqual(post.call_count, 4)
+            first = post.call_args_list[4].kwargs["data"]
+            second = post.call_args_list[5].kwargs["data"]
+            self.assertEqual(first["random_id"], str(state.random_id))
+            self.assertEqual(second["random_id"], str(state.random_id))
+            self.assertEqual(second["attachment"], "photo1_2")
+            self.assertEqual(post.call_args_list[5].args[0], "https://api.vk.com/method/messages.send")
+            self.assertEqual(post.call_count, 6)
         finally:
             os.remove(path)
 
     def test_jpeg_is_used_only_after_png_upload_failure(self):
         state = worker_client.VkDelivery()
-        upload = _Response(200, payload={"ok": True, "upload_url": "https://pu.vk.com/upload"})
+        token = _Response(200, payload={"ok": True, "token": "vk-token"})
+        upload = _Response(200, payload={"response": {"upload_url": "https://pu.vk.com/upload"}})
         rejected = _Response(500, payload={})
-        saved = _Response(200, payload={"server": 1, "photo": "pic", "hash": "abc"})
-        sent = _Response(200, payload={"ok": True})
+        saved_upload = _Response(200, payload={"server": 1, "photo": "pic", "hash": "abc"})
+        saved_photo = _Response(200, payload={"response": [{"owner_id": 1, "id": 2}]})
+        sent = _Response(200, payload={"response": 15})
         path = self._png()
         try:
             with patch(
                 "domain.worker_client.requests.post",
-                side_effect=[upload, rejected, upload, saved, sent],
+                side_effect=[token, upload, rejected, upload, saved_upload, saved_photo, sent],
             ) as post:
                 with self.assertRaises(worker_client.DeliveryError):
                     worker_client.send_vk_message("7", "скрин", path, state=state)
                 self.assertTrue(state.use_jpeg)
-                self.assertEqual(post.call_args_list[1].kwargs["files"]["photo"][0], "screenshot.png")
+                self.assertEqual(post.call_args_list[2].kwargs["files"]["photo"][0], "screenshot.png")
                 worker_client.send_vk_message("7", "скрин", path, state=state)
-            self.assertEqual(post.call_args_list[3].kwargs["files"]["photo"][0], "screenshot.jpg")
-            self.assertEqual(post.call_args_list[3].kwargs["files"]["photo"][2], "image/jpeg")
+            self.assertEqual(post.call_args_list[4].kwargs["files"]["photo"][0], "screenshot.jpg")
+            self.assertEqual(post.call_args_list[4].kwargs["files"]["photo"][2], "image/jpeg")
         finally:
             os.remove(path)
 
@@ -335,21 +356,23 @@ class DeliveryRetryTests(unittest.TestCase):
         self.assertNotIn("https://", text)
 
     def test_worker_without_acknowledgement_is_retried(self):
-        response = _Response(200, payload={"upload_url": "https://pu.vk.com/upload"})
-        with patch("domain.worker_client.requests.post", return_value=response):
+        token = _Response(200, payload={"ok": True, "token": "vk-token"})
+        response = _Response(200, payload={"response": None})
+        with patch("domain.worker_client.requests.post", side_effect=[token, response]):
             with self.assertRaises(worker_client.DeliveryError) as caught:
                 worker_client.send_vk_message("7", "мут")
         self.assertTrue(caught.exception.retry)
 
     def test_upload_405_is_retried(self):
         state = worker_client.VkDelivery()
-        upload = _Response(200, payload={"ok": True, "upload_url": "https://pu.vk.com/upload"})
+        token = _Response(200, payload={"ok": True, "token": "vk-token"})
+        upload = _Response(200, payload={"response": {"upload_url": "https://pu.vk.com/upload"}})
         rejected = _Response(405, payload={})
         path = self._png()
         try:
             with patch(
                 "domain.worker_client.requests.post",
-                side_effect=[upload, rejected],
+                side_effect=[token, upload, rejected],
             ):
                 with self.assertRaises(worker_client.DeliveryError) as caught:
                     worker_client.send_vk_message("7", "скрин", path, state=state)

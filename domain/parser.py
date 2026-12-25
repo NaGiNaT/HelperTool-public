@@ -33,10 +33,11 @@ def parse_moderation_line(line: str, nickname: str) -> Optional[ModerationEvent]
 
     escaped_nick = re.escape(nickname)
     tag_tail = r'\S*(?:\s+\S+)*'
+    reason_tail = r'.*?(?:по причине|[Пп]ричина):\s+(.+)'
 
     mute_pattern = (
         r'㰳\s+(\S+)\s+(\S+)\s+(' + escaped_nick + r')' + tag_tail +
-        r'\s+замутил\s+игрока\s+(\S+)(?:\s+┃\s+(\S+))?.*причине:\s+(.+)'
+        r'\s+замутил\s+игрока\s+(\S+)(?:\s+┃\s+(\S+))?' + reason_tail
     )
     mute_match = re.search(mute_pattern, line)
     if mute_match:
@@ -53,7 +54,7 @@ def parse_moderation_line(line: str, nickname: str) -> Optional[ModerationEvent]
 
     warn_pattern = (
         r'(\S+)\s+(\S+)\s+(' + escaped_nick + r')' + tag_tail +
-        r'\s+предупредил\s+игрока\s+(\S+)(?:\s+┃\s+(\S+))?.*причине:\s+(.+)'
+        r'\s+предупредил\s+игрока\s+(\S+)(?:\s+┃\s+(\S+))?' + reason_tail
     )
     warn_match = re.search(warn_pattern, line)
     if warn_match:
@@ -70,7 +71,7 @@ def parse_moderation_line(line: str, nickname: str) -> Optional[ModerationEvent]
 
     kick_pattern = (
         r'㰳\s+(\S+)\s+(\S+)\s+(' + escaped_nick + r')' + tag_tail +
-        r'\s+кикнул\s+игрока\s+(\S+)(?:\s+┃\s+(\S+))?.*причине:\s+(.+)'
+        r'\s+кикнул\s+игрока\s+(\S+)(?:\s+┃\s+(\S+))?' + reason_tail
     )
     kick_match = re.search(kick_pattern, line)
     if kick_match:

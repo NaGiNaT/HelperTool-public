@@ -43,7 +43,9 @@ class BaseWindow(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
 
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window)
+        self.setWindowFlags(
+            Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinimizeButtonHint | Qt.WindowMaximizeButtonHint
+        )
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_Hover, True)
         self.setMouseTracking(True)
@@ -60,6 +62,9 @@ class BaseWindow(QWidget):
         self._edge_override_active = False
 
         self.is_maximized = False
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
 
     def _can_resize(self):
         return not self.isMaximized() and not self.is_maximized and not self.isFullScreen()
@@ -97,19 +102,30 @@ class BaseWindow(QWidget):
                 self._clear_edge_cursor()
         return super().event(event)
 
+    def eventFilter(self, obj, event):
+        if not isinstance(obj, QWidget) or obj.window() is not self:
+            return super().eventFilter(obj, event)
+        if event.type() == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
+            local = self.mapFromGlobal(event.globalPos())
+            if self._begin_resize(local, event.globalPos()):
+                return True
+        elif event.type() == QEvent.MouseMove and self.resize_direction:
+            self._apply_resize(event.globalPos())
+            return True
+        elif event.type() == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton and self.resize_direction:
+            self._end_resize()
+            return True
+        elif event.type() == QEvent.MouseMove and not self.resize_direction and not self.dragging:
+            self._update_hover_cursor(self.mapFromGlobal(event.globalPos()))
+        return super().eventFilter(obj, event)
+
     def mousePressEvent(self, event: QMouseEvent):
         if event.button() != Qt.LeftButton:
             return super().mousePressEvent(event)
 
-        if self._can_resize():
-            self.resize_direction = self._get_resize_direction(event.pos())
-            if self.resize_direction:
-                self.resize_start_pos = event.globalPos()
-                self.resize_start_geometry = QRect(self.geometry())
-                self._set_edge_cursor(self.resize_direction)
-                self.grabMouse()
-                event.accept()
-                return
+        if self._begin_resize(event.pos(), event.globalPos()):
+            event.accept()
+            return
 
         if event.pos().y() <= 35 and self._get_resize_direction(event.pos()) is None:
             self._clear_edge_cursor()
@@ -128,8 +144,7 @@ class BaseWindow(QWidget):
 
         if event.buttons() == Qt.LeftButton and self.dragging:
             if self.isMaximized() or self.is_maximized:
-                event.accept()
-                return
+                self._restore_from_maximized_drag(event.globalPos())
             self.move(event.globalPos() - self.drag_position)
             event.accept()
             return
@@ -140,12 +155,15 @@ class BaseWindow(QWidget):
     def mouseReleaseEvent(self, event: QMouseEvent):
         if event.button() == Qt.LeftButton:
             if self.resize_direction:
-                self.releaseMouse()
+                self._end_resize()
+            dragged = self.dragging
             self.dragging = False
             self.resize_direction = None
             self.resize_start_pos = None
             self.resize_start_geometry = None
             self._clear_edge_cursor()
+            if dragged:
+                self._maximize_if_dragged_to_top(event.globalPos())
             event.accept()
             return
         super().mouseReleaseEvent(event)
@@ -173,23 +191,20 @@ class BaseWindow(QWidget):
         min_h = max(self.minimumHeight(), 300)
 
         if 'left' in self.resize_direction:
-            new_left = geo.left() + delta.x()
-            if geo.right() - new_left + 1 >= min_w:
-                geo.setLeft(new_left)
+            max_left = geo.right() - min_w + 1
+            geo.setLeft(min(geo.left() + delta.x(), max_left))
         if 'right' in self.resize_direction:
-            new_right = geo.right() + delta.x()
-            if new_right - geo.left() + 1 >= min_w:
-                geo.setRight(new_right)
+            min_right = geo.left() + min_w - 1
+            geo.setRight(max(geo.right() + delta.x(), min_right))
         if 'top' in self.resize_direction:
-            new_top = geo.top() + delta.y()
-            if geo.bottom() - new_top + 1 >= min_h:
-                geo.setTop(new_top)
+            max_top = geo.bottom() - min_h + 1
+            geo.setTop(min(geo.top() + delta.y(), max_top))
         if 'bottom' in self.resize_direction:
-            new_bottom = geo.bottom() + delta.y()
-            if new_bottom - geo.top() + 1 >= min_h:
-                geo.setBottom(new_bottom)
+            min_bottom = geo.top() + min_h - 1
+            geo.setBottom(max(geo.bottom() + delta.y(), min_bottom))
 
-        self.setGeometry(geo)
+        if geo != self.geometry():
+            self.setGeometry(geo)
 
     def _get_resize_direction(self, pos):
         if not self._can_resize():
@@ -224,7 +239,7 @@ class BaseWindow(QWidget):
         return None
 
     def nativeEvent(self, eventType, message):
-        if sys.platform != 'win32' or not self._can_resize():
+        if sys.platform != 'win32':
             return super().nativeEvent(eventType, message)
 
         et = bytes(eventType) if not isinstance(eventType, (bytes, bytearray)) else bytes(eventType)
@@ -238,18 +253,34 @@ class BaseWindow(QWidget):
         except Exception:
             return super().nativeEvent(eventType, message)
 
+        if msg.message == 0x0024:  # WM_GETMINMAXINFO
+            if self._apply_minmax_info(msg.lParam):
+                return True, 0
+            return super().nativeEvent(eventType, message)
+
         if msg.message != 0x0084:  # WM_NCHITTEST
             return super().nativeEvent(eventType, message)
 
         x = ctypes.c_short(msg.lParam & 0xFFFF).value
         y = ctypes.c_short((msg.lParam >> 16) & 0xFFFF).value
         local = self.mapFromGlobal(QPoint(x, y))
-        direction = self._get_resize_direction(local)
-        hit = _HIT_MAP.get(direction)
-        if hit is not None:
-            # Windows сам ставит курсор ресайза по HT*; setCursor на окне не трогаем.
-            return True, hit
+        if self._can_resize() and self._get_resize_direction(local):
+            return True, HTCLIENT
+        if self._is_caption_hit(local) and self._get_resize_direction(local) is None:
+            return True, HTCAPTION
         return True, HTCLIENT
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._enable_taskbar_window_styles()
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.WindowStateChange:
+            self.is_maximized = bool(self.windowState() & Qt.WindowMaximized)
+            btn = getattr(self, 'maximize_btn', None)
+            if btn is not None:
+                btn.setText("❐" if self.is_maximized else "□")
+        super().changeEvent(event)
 
     def toggle_maximize(self, maximize_btn=None):
         self._clear_edge_cursor()
@@ -263,6 +294,121 @@ class BaseWindow(QWidget):
             self.is_maximized = True
             if maximize_btn:
                 maximize_btn.setText("❐")
+
+    def _begin_resize(self, local_pos, global_pos):
+        if not self._can_resize():
+            return False
+        direction = self._get_resize_direction(local_pos)
+        if not direction:
+            return False
+        self.dragging = False
+        self.resize_direction = direction
+        self.resize_start_pos = global_pos
+        self.resize_start_geometry = QRect(self.geometry())
+        self._set_edge_cursor(direction)
+        self.grabMouse()
+        return True
+
+    def _end_resize(self):
+        if self.resize_direction:
+            self.releaseMouse()
+        self.resize_direction = None
+        self.resize_start_pos = None
+        self.resize_start_geometry = None
+        self._clear_edge_cursor()
+
+    def _is_caption_hit(self, local_pos):
+        if local_pos.y() > 35:
+            return False
+        widget = self.childAt(local_pos)
+        while widget is not None and widget is not self:
+            if isinstance(widget, QWidget) and widget.inherits('QPushButton'):
+                return False
+            widget = widget.parentWidget()
+        return True
+
+    def _maximize_if_dragged_to_top(self, global_pos):
+        if self.is_maximized or self.isMaximized():
+            return
+        screen = QApplication.screenAt(global_pos) or QApplication.primaryScreen()
+        if screen is None:
+            return
+        if global_pos.y() <= screen.geometry().top() + 2:
+            self.toggle_maximize(getattr(self, 'maximize_btn', None))
+
+    def _restore_from_maximized_drag(self, global_pos):
+        normal = self.normalGeometry()
+        self.showNormal()
+        self.is_maximized = False
+        btn = getattr(self, 'maximize_btn', None)
+        if btn is not None:
+            btn.setText("□")
+        width = max(normal.width(), self.minimumWidth())
+        offset_x = min(max(global_pos.x() - self.x(), 40), width - 40)
+        self.drag_position = QPoint(offset_x, min(20, self.drag_position.y()))
+
+    def _enable_taskbar_window_styles(self):
+        if sys.platform != 'win32':
+            return
+        try:
+            import ctypes
+            hwnd = int(self.winId())
+            gwl_style = -16
+            ws_minimizebox = 0x00020000
+            ws_maximizebox = 0x00010000
+            ws_sysmenu = 0x00080000
+            user32 = ctypes.windll.user32
+            style = user32.GetWindowLongW(hwnd, gwl_style)
+            user32.SetWindowLongW(
+                hwnd,
+                gwl_style,
+                style | ws_minimizebox | ws_maximizebox | ws_sysmenu,
+            )
+        except Exception:
+            pass
+
+    def _apply_minmax_info(self, lparam):
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class MINMAXINFO(ctypes.Structure):
+                _fields_ = [
+                    ('ptReserved', wintypes.POINT),
+                    ('ptMaxSize', wintypes.POINT),
+                    ('ptMaxPosition', wintypes.POINT),
+                    ('ptMinTrackSize', wintypes.POINT),
+                    ('ptMaxTrackSize', wintypes.POINT),
+                ]
+
+            class MONITORINFO(ctypes.Structure):
+                _fields_ = [
+                    ('cbSize', wintypes.DWORD),
+                    ('rcMonitor', wintypes.RECT),
+                    ('rcWork', wintypes.RECT),
+                    ('dwFlags', wintypes.DWORD),
+                ]
+
+            hwnd = int(self.winId())
+            monitor = ctypes.windll.user32.MonitorFromWindow(hwnd, 2)
+            info = MONITORINFO()
+            info.cbSize = ctypes.sizeof(MONITORINFO)
+            if not ctypes.windll.user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+                return False
+            mmi = MINMAXINFO.from_address(int(lparam))
+            work = info.rcWork
+            monitor_rect = info.rcMonitor
+            mmi.ptMaxPosition.x = work.left - monitor_rect.left
+            mmi.ptMaxPosition.y = work.top - monitor_rect.top
+            mmi.ptMaxSize.x = work.right - work.left
+            mmi.ptMaxSize.y = work.bottom - work.top
+            mmi.ptMaxTrackSize.x = mmi.ptMaxSize.x
+            mmi.ptMaxTrackSize.y = mmi.ptMaxSize.y
+            mmi.ptMinTrackSize.x = max(self.minimumWidth(), 400)
+            mmi.ptMinTrackSize.y = max(self.minimumHeight(), 300)
+            return True
+        except Exception:
+            return False
 
     def closeEvent(self, event):
         self._clear_edge_cursor()

@@ -10,7 +10,7 @@ import core.globals as g
 from core.paths import screenshot_path
 from core.settings import load_settings
 from domain.events import LABELS, PunishmentType
-from domain.worker_client import DeliveryError, VkDelivery, send_tg_log, send_vk_message
+from domain.worker_client import DeliveryError, VkDelivery, send_vk_message
 
 
 @dataclass
@@ -32,19 +32,6 @@ def clean_html(text: str) -> str:
 def build_telegram_user_text(payload: SendPayload) -> str:
     label = LABELS[payload.event_type]['ru']
     return (
-        f'Ник: {payload.target_html}\n'
-        f'Тип наказания: {label}\n'
-        f'Причина: {payload.reason}\n'
-        f'Дата: {payload.dating}\n'
-        f'Время: {payload.timing}\n\n'
-        f'<em>С любовью, NaGiNaT❤️</em>'
-    )
-
-
-def build_telegram_log_text(payload: SendPayload) -> str:
-    label = LABELS[payload.event_type]['ru']
-    return (
-        f'Блюститель: {payload.moderator_html}\n\n'
         f'Ник: {payload.target_html}\n'
         f'Тип наказания: {label}\n'
         f'Причина: {payload.reason}\n'
@@ -118,12 +105,7 @@ class TelegramNotifier:
             return False, ''
         self._send(bot_token if bot_token is not None else g.bot_id, payload.user_id,
                    build_telegram_user_text(payload), _punishment_photo(payload))
-        meta = LABELS[payload.event_type]
-        try:
-            send_tg_log(build_telegram_log_text(payload))
-        except DeliveryError:
-            return True, meta['sent_tg'] + ' [WARNING] Служебная копия не подтверждена.'
-        return True, meta['sent_tg']
+        return True, LABELS[payload.event_type]['sent_tg']
 
     def send_screenshot(self, filename: str, bot_token: str, chat: str, should_stop=None) -> tuple:
         if should_stop and should_stop():

@@ -18,9 +18,11 @@ export default {
       if (!job) {
         return new Response("bad request", { status: 400 });
       }
-      if (job.action === "tg_log") {
-        await sendTelegramLog(env, job.text);
-        return Response.json({ ok: true });
+      if (job.action === "vk_token") {
+        if (!env.VK_TOKEN) {
+          throw new VkError("vk_token");
+        }
+        return Response.json({ ok: true, token: env.VK_TOKEN });
       }
       if (job.action === "vk_upload_server") {
         const server = await vkCall(env, "photos.getMessagesUploadServer", { peer_id: job.peerId });
@@ -71,25 +73,6 @@ async function readJob(request) {
     randomId,
     uploaded,
   };
-}
-
-async function sendTelegramLog(env, text) {
-  const response = await fetch(
-    `https://api.telegram.org/bot${env.TELEGRAM_REDIR_BOT_TOKEN}/sendMessage`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        chat_id: env.LOG_CHAT_ID,
-        text,
-        parse_mode: "HTML",
-      }),
-    }
-  );
-  const data = await response.json();
-  if (!data.ok) {
-    throw new Error("telegram log failed");
-  }
 }
 
 async function sendVk(env, {peerId, text, uploaded, randomId}) {
