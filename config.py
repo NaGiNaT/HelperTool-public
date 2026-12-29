@@ -1,4 +1,4 @@
-VERSION = "3.1"
+VERSION = "3.1.1"
 GITHUB_REPO = "NaGiNaT/HelperTool-Public"
 
 
