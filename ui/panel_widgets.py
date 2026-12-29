@@ -45,7 +45,10 @@ class OnlineBadge(QWidget):
         self._pulse = 0.35
         self.setFixedHeight(26)
         self.setFixedWidth(112)
-        self.setToolTip("Всего запускали: —")
+        self.setMouseTracking(True)
+        self.setAttribute(Qt.WA_AlwaysShowToolTips, True)
+        self._total = None
+        self.setToolTip("Всего запускали: нет данных")
         self._animation = QPropertyAnimation(self, b"pulse", self)
         self._animation.setDuration(1100)
         self._animation.setStartValue(0.35)
@@ -65,10 +68,29 @@ class OnlineBadge(QWidget):
 
     def set_counts(self, online, total):
         self._online = online
-        self.setToolTip(f"Всего запускали: {total}")
+        self._total = total
+        if total is None:
+            self.setToolTip("Всего запускали: нет данных")
+        else:
+            self.setToolTip(f"Всего запускали: {total}")
         text = f"{online} онлайн"
         self.setFixedWidth(self.fontMetrics().horizontalAdvance(text) + 42)
         self.update()
+
+    def set_unavailable(self):
+        self.setToolTip("Всего запускали: нет данных")
+
+    def enterEvent(self, event):
+        window = self.window()
+        if window is not None and hasattr(window, "show_widget_tooltip"):
+            window.show_widget_tooltip(self)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        window = self.window()
+        if window is not None and hasattr(window, "hide_widget_tooltip"):
+            window.hide_widget_tooltip()
+        super().leaveEvent(event)
 
     def apply_theme(self, theme):
         self._theme = theme

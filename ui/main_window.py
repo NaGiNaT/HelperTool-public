@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import subprocess
 import datetime
@@ -51,6 +52,7 @@ class MainWindow(BaseWindow):
         self.setStyleSheet(self._get_theme_stylesheet())
         self.setting_bind_mode = False
         self._tooltip = ThemedToolTip()
+        self._tooltip_owner = None
         QApplication.instance().installEventFilter(self)
 
         self.ops = OperationQueue(self, processing_delay=1.5)
@@ -108,16 +110,36 @@ class MainWindow(BaseWindow):
     def _get_theme_stylesheet(self):
         return main_window_stylesheet(self.current_theme)
 
+    def show_widget_tooltip(self, widget):
+        text = widget.toolTip() if widget is not None else ""
+        if not text:
+            self.hide_widget_tooltip()
+            return
+        self._tooltip_owner = widget
+        pos = widget.mapToGlobal(widget.rect().bottomLeft())
+        self._tooltip.show_for(text, pos, self.themes[self.current_theme])
+
+    def hide_widget_tooltip(self):
+        self._tooltip_owner = None
+        if hasattr(self, "_tooltip"):
+            self._tooltip.hide()
+
     def eventFilter(self, obj, event):
         if event.type() == QEvent.ToolTip and isinstance(obj, QWidget):
             text = obj.toolTip()
             if text:
+                self._tooltip_owner = obj
                 self._tooltip.show_for(text, event.globalPos(), self.themes[self.current_theme])
             else:
+                self._tooltip_owner = None
                 self._tooltip.hide()
             return True
-        if event.type() in (QEvent.Leave, QEvent.MouseButtonPress, QEvent.Wheel, QEvent.Hide):
+        if event.type() == QEvent.Leave and obj is getattr(self, "_tooltip_owner", None):
+            self._tooltip_owner = None
+            self._tooltip.hide()
+        elif event.type() in (QEvent.MouseButtonPress, QEvent.Wheel, QEvent.Hide):
             if hasattr(self, "_tooltip"):
+                self._tooltip_owner = None
                 self._tooltip.hide()
         if getattr(self, "setting_bind_mode", False) and event.type() == QEvent.KeyPress:
             self.keyPressEvent(event)
@@ -382,13 +404,15 @@ del "%~f0"
         from domain.presence import configured, ping_and_stats
 
         if not configured():
-            self.online_badge.setToolTip("Счётчик онлайна ещё не подключён")
+            self.online_badge.set_unavailable()
             return
         try:
             stats = ping_and_stats()
         except Exception:
+            self.online_badge.set_unavailable()
             return
         if not stats:
+            self.online_badge.set_unavailable()
             return
         online, total = stats
         self.online_badge.set_counts(online, total)
@@ -509,7 +533,22 @@ del "%~f0"
         except Exception as e:
             gui_print(f"[ERROR] Ошибка сохранения режима отображения: {e}")
 
+    def _is_chat_display_line(self, message):
+        if "[CHAT]" in message:
+            return True
+        return bool(self.filter_new_messages and re.match(r"^\d{2}:\d{2}:\d{2}\s", message))
+
+    def _format_chat_log_line(self, message):
+        match = re.match(
+            r"^\[(\d{2}:\d{2}:\d{2})\]\s+\[[^\]]+\]\s+\[[^\]]+\]\s+(.*)$",
+            message,
+        )
+        if not match:
+            return message
+        return f"{match.group(1)} {match.group(2)}"
+
     def _colored_log_line(self, message, theme, chat_shadow=False):
+        is_chat = self._is_chat_display_line(message)
         if "[ERROR]" in message:
             color = theme["error"]
         elif "[WARNING]" in message:
@@ -518,14 +557,14 @@ del "%~f0"
             color = theme["success"]
         elif "[SYSTEM]" in message:
             color = theme["accent"]
-        elif "[CHAT]" in message:
+        elif is_chat:
             color = theme["chat"]
         else:
             color = theme["text"]
         shadow = ""
-        if chat_shadow and "[CHAT]" in message and "[ERROR]" not in message and "[WARNING]" not in message and "[SUCCESS]" not in message and "[SYSTEM]" not in message:
+        if chat_shadow and is_chat and "[ERROR]" not in message and "[WARNING]" not in message and "[SUCCESS]" not in message and "[SYSTEM]" not in message:
             shadow = " text-shadow: 0 0 2px rgba(255,255,255,0.3);"
-        weight = "bold" if any(tag in message for tag in ("[ERROR]", "[WARNING]", "[SUCCESS]", "[SYSTEM]", "[CHAT]")) else "normal"
+        weight = "bold" if is_chat or any(tag in message for tag in ("[ERROR]", "[WARNING]", "[SUCCESS]", "[SYSTEM]")) else "normal"
         return f'<span style="color: {color}; font-weight: {weight};{shadow}">{message}</span>'
 
     def log_message(self, message):
@@ -535,6 +574,8 @@ del "%~f0"
             if not any(t in message for t in ['[SYSTEM]', '[SUCCESS]', '[ERROR]', '[WARNING]', '[CHAT]']):
                 if '[CHAT]' not in message:
                     return
+        if self.filter_new_messages and "[CHAT]" in message:
+            message = self._format_chat_log_line(message)
         t = self.themes[self.current_theme]
         if self.current_theme == "Light White":
             cm = self._colored_log_line(message, t, chat_shadow=False)

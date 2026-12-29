@@ -322,7 +322,9 @@ class BaseWindow(QWidget):
             return False
         widget = self.childAt(local_pos)
         while widget is not None and widget is not self:
-            if isinstance(widget, QWidget) and widget.inherits('QPushButton'):
+            if isinstance(widget, QWidget) and (
+                widget.inherits('QPushButton') or bool(widget.toolTip())
+            ):
                 return False
             widget = widget.parentWidget()
         return True
