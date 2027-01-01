@@ -188,10 +188,18 @@ class SettingsPanel(QWidget):
         card_layout.addWidget(self.pages)
         root.addWidget(self.card, 1)
 
+        self.error_host = QWidget()
+        self.error_host.setFixedHeight(40)
+        error_layout = QVBoxLayout(self.error_host)
+        error_layout.setContentsMargins(0, 0, 0, 0)
+        error_layout.setSpacing(0)
         self.error_label = QLabel("")
-        self.error_label.setWordWrap(True)
+        self.error_label.setWordWrap(False)
+        self.error_label.setFixedHeight(40)
+        self.error_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.error_label.setVisible(False)
-        root.addWidget(self.error_label)
+        error_layout.addWidget(self.error_label)
+        root.addWidget(self.error_host)
 
         buttons = QHBoxLayout()
         buttons.addStretch()
@@ -460,12 +468,8 @@ class SettingsPanel(QWidget):
             "log_display_mode": "chat" if self.log_mode_combo.currentText() == "Только чат" else "all",
         }
 
-    def _validate(self, data):
+    def _validate_recipient(self, data):
         errors = []
-        if not data["nick"]:
-            errors.append("Никнейм не может быть пустым")
-        if not data["logs"] or not os.path.exists(data["logs"]):
-            errors.append("Путь к логам не существует")
         if data["platform"] == "telegram":
             if ":" not in data["bot_id"]:
                 errors.append("Token Bot должен быть в формате число:строка")
@@ -473,6 +477,15 @@ class SettingsPanel(QWidget):
                 errors.append("TG ID должен быть числом")
         elif not data["vk_user_id"].isdigit():
             errors.append("VK ID должен быть числом")
+        return errors
+
+    def _validate(self, data):
+        errors = []
+        if not data["nick"]:
+            errors.append("Никнейм не может быть пустым")
+        if not data["logs"] or not os.path.exists(data["logs"]):
+            errors.append("Путь к логам не существует")
+        errors.extend(self._validate_recipient(data))
         return errors
 
     def save(self):
@@ -523,7 +536,10 @@ class SettingsPanel(QWidget):
             self.error_label.setVisible(True)
             return
         data = self._collect()
-        errors = self._validate(data)
+        errors = []
+        if not data["nick"]:
+            errors.append("Введите ник")
+        errors.extend(self._validate_recipient(data))
         if errors:
             self.error_label.setText("\n".join(errors))
             self.error_label.setVisible(True)

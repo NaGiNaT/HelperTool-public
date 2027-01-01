@@ -7,7 +7,7 @@ from PyQt5.QtWidgets import (
 )
 
 from core.paths import thumbnail_path
-from domain.notifier import clean_html
+from domain.notifier import player_nick
 from ui.panel_widgets import QueueCard
 
 FILTERS = (
@@ -130,9 +130,9 @@ class QueuePanel(QWidget):
 
     def _nick(self, job):
         if job.payload is not None:
-            return clean_html(job.payload.target_html).split("┃")[0].strip()
+            return player_nick(job.payload.target_html)
         if job.event is not None:
-            return clean_html(job.event.target_html).split("┃")[0].strip()
+            return player_nick(job.event.target_html)
         return ""
 
     def _title(self, job):

@@ -437,6 +437,7 @@ del "%~f0"
         self.settings_panel.apply_theme()
         self._sync_monitor()
         self._refresh_settings_button()
+        self._refresh_status_bar()
         self.log_message("[SYSTEM] Настройки сохранены.")
 
     def _sync_monitor(self):

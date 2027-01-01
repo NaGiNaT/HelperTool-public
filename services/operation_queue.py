@@ -6,7 +6,7 @@ from PyQt5.QtCore import QObject, Qt, QTimer, pyqtSignal
 import core.globals as g
 from core.paths import screenshot_path, thumbnail_path
 from domain.events import ModerationEvent, PunishmentType
-from domain.notifier import SendPayload, clean_html
+from domain.notifier import SendPayload, player_nick
 from services.operation_store import load_unfinished, new_job, save_job
 from threads.action_threads import CaptureThread, KickPrepareThread
 from threads.message_sender import MessageSenderThread
@@ -375,7 +375,7 @@ class OperationQueue(QObject):
 
     @staticmethod
     def _detected_message(event: ModerationEvent) -> str:
-        nick = clean_html(event.target_html).split("┃")[0].strip() or "игрока"
+        nick = player_nick(event.target_html) or "игрока"
         if event.event_type == PunishmentType.WARN:
             return f"[SYSTEM] Обнаружено предупреждение игрока {nick}."
         if event.event_type == PunishmentType.KICK:

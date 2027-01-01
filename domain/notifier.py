@@ -29,6 +29,13 @@ def clean_html(text: str) -> str:
     return re.sub(r'<.*?>', '', text or '')
 
 
+def player_nick(target_html: str) -> str:
+    text = clean_html(target_html).strip()
+    if '┃' in text:
+        return text.split('┃')[-1].strip()
+    return text
+
+
 def build_telegram_user_text(payload: SendPayload) -> str:
     label = LABELS[payload.event_type]['ru']
     return (
